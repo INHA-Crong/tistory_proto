@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "개인정보 난독화 프로토타입",
+  "version": "0.5",
+  "description": "FR-06~09 프로토타입: 선택, 이미지 변환, 복사, 인라인 보정 (데모 페이지, 티스토리)",
+  "permissions": [
+    "sidePanel",
+    "clipboardWrite"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "개인정보 난독화"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "file:///*demo.html",
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "https://*.tistory.com/manage/*"
+      ],
+      "js": [
+        "content.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://*.tistory.com/manage/*"
+      ],
+      "js": [
+        "tistory-main.js"
+      ],
+      "world": "MAIN"
+    }
+  ]
+}

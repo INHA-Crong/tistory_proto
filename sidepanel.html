@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>개인정보 난독화</title>
+  <style>
+    body { font: 13px/1.5 system-ui, sans-serif; margin: 12px; color: #222; }
+    button { font: inherit; padding: 4px 10px; }
+    .item { border: 1px solid #ccc; border-radius: 6px; padding: 8px; margin: 8px 0; }
+    .type { color: #666; font-size: 12px; }
+    .preview { display: inline-block; background: #e9e9e9; padding: 4px; margin: 6px 0; }
+    .note { color: #555; font-size: 12px; margin-top: 4px; }
+    .bad { color: #b00020; }
+  </style>
+</head>
+<body>
+  <div id="status" class="note">렌더링 워커 준비 중…</div>
+  <p>
+    <button id="analyze">탐지하기</button>
+    <button id="all">전체 선택</button>
+    <button id="none">전체 해제</button>
+  </p>
+  <div id="mode" class="note" hidden>
+    티스토리에 넣는 방식:
+    <label><input type="radio" name="mode" value="embed" checked> 이미지 내장 (업로드 없음)</label>
+    <label><input type="radio" name="mode" value="upload"> 업로드 후 교체</label>
+  </div>
+  <div id="list"></div>
+  <p id="notice" class="note"></p>
+  <p><button id="convert" disabled>선택 항목 변환하기</button></p>
+  <script src="sidepanel.js"></script>
+</body>
+</html>
