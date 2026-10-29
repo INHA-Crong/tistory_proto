@@ -1,26 +1,21 @@
-// 콘텐츠 스크립트: 에디터 찾기, 가짜 탐지, 스타일 측정(FR-07 입력), 붙여넣기 감지와 인라인 보정(FR-09)
+// 공통 코어 (엔진): 페이지에 들어가는 콘텐츠 스크립트(격리 환경)에서 돈다. (v0.5까지 이름: content.js)
+// 에디터 찾기와 본문 수집, 스타일 측정(FR-07 입력), 붙여넣기 감지와 인라인 보정(FR-09).
+// 탐지는 여기서 하지 않는다. 수집한 본문은 서비스 워커가 (가짜) 모델 서버에 보내고, 결과를 SET_RESULT로 돌려준다.
+// 사이트마다 다른 값은 사이트 어댑터(platforms.js)에서 가져온다.
 (() => {
-  const NAMES = ['홍길동', '김철수']; // 모델 서버 대신 쓰는 데모용 이름 목록
-  const PATTERNS = [
-    ['phone', /01[016789]-?\d{3,4}-?\d{4}/g],
-    ['email', /[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}/g],
-    ['name', new RegExp(NAMES.join('|'), 'g')],
-  ];
   const BLOCK = 'p,div,li,h1,h2,h3,h4,figure,blockquote';
 
-  // 플랫폼별 설정 (설계서의 어댑터를 단순화한 것)
-  //  waitUpload: 에디터가 이미지를 서버에 올려 주소가 http(s)가 된 뒤에 보정한다
-  //  findMs: 붙여넣은 이미지를 기다리는 시간, verifyMs: 보정 뒤 되돌려졌는지 보기 전에 기다리는 시간
-  //  canEmbed: 붙여넣기를 가로채 확장이 직접 인라인 이미지를 넣을 수 있다 (티스토리 '이미지 내장' 방식)
-  const ADAPTER = location.hostname.endsWith('.tistory.com')
-    ? { name: 'tistory', waitUpload: true, findMs: 20000, verifyMs: 1500, canEmbed: true }
-    : { name: 'demo', waitUpload: false, findMs: 10000, verifyMs: 300, canEmbed: false };
-  const MARK_TEXT = '[가려진 정보]'; // 패널이 클립보드에 함께 넣는 글자 (우리 복사인지 알아보는 표시)
+  // 사이트 어댑터: 주소에 맞는 항목, 없으면 fallback 항목
+  const ADAPTER =
+    PG_PLATFORMS.find((p) => (p.hostSuffixes || []).some((s) => location.hostname.endsWith(s))) ||
+    PG_PLATFORMS.find((p) => p.fallback);
+  const MARK_TEXT = '[가려진 정보]'; // 엔진 입구(api.js)가 클립보드에 함께 넣는 글자 (우리 복사인지 알아보는 표시)
 
   let editor = null; // 에디터 루트 (데모: contenteditable div, 티스토리: iframe 안의 body)
   let doc = document; // 에디터가 속한 문서
-  let items = [];
-  let segs = [];
+  let items = []; // 분석 결과 항목 (itemId, type, text, start, end). 서비스 워커가 SET_RESULT로 준다
+  let segs = []; // 위치 지도: 텍스트 노드마다 본문 문자열에서의 시작 위치
+  let collected = null; // 수집했지만 아직 결과를 받지 못한 스냅샷 { id, segs }
   let pending = null; // 마지막으로 복사한 항목 (크기, 알파 지문, 기준선만)
   const watched = new WeakSet(); // paste 리스너를 단 창
 
@@ -42,9 +37,9 @@
     return cands.length ? cands[0].el : null;
   }
 
-  // 에디터 글자를 한 줄 문자열로 펴고, 위치를 텍스트 노드로 되돌릴 수 있게 기록한다
+  // 에디터 글자를 한 줄 문자열로 펴고, 위치를 텍스트 노드로 되돌릴 수 있게 기록한다 (위치 지도)
   function flatten() {
-    segs = [];
+    const list = [];
     let text = '';
     let lastBlock = null;
     const walker = doc.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
@@ -52,10 +47,10 @@
       const block = n.parentElement.closest(BLOCK);
       if (lastBlock && block !== lastBlock) text += '\n';
       lastBlock = block;
-      segs.push({ node: n, start: text.length });
+      list.push({ node: n, start: text.length });
       text += n.data;
     }
-    return text;
+    return { text, segs: list };
   }
 
   function nodeAt(off) {
@@ -63,9 +58,53 @@
     return null;
   }
 
-  function analyze() {
+  // 저장 보정 모듈의 연결 상태 (모듈이 문서 맨 위 요소의 data-pg-hook에 남긴 값을 풀어서 준다)
+  function hookStatus() {
+    const ds = document.documentElement.dataset;
+    const h = ds.pgHook || '';
+    if (h.startsWith('ok:')) {
+      const [, n, v] = h.split(':');
+      // timing: early(에디터가 내용을 불러오기 전에 연결) | late, load: 마지막으로 불러온 글에서 지킨 이미지 수 '지킴/전체'
+      // lastSave: 저장 보정 모듈이 이 사이트의 localStorage에 남긴 마지막 저장 기록 (개수와 요청 경로만)
+      let lastSave = null;
+      try {
+        const list = JSON.parse(localStorage.getItem('pg-save-trace') || '[]').reverse();
+        const send = list.find((x) => x.stage === 'send');
+        const get = list.find((x) => x.stage === 'get');
+        if (send || get) lastSave = { get: get ? get.inline : '', send: send ? { before: send.before, after: send.after, fixed: send.fixed, path: send.path, t: send.t } : null };
+      } catch {
+        /* 기록 없음 */
+      }
+      return { ok: true, editors: Number(n), version: v, timing: ds.pgHookTiming || '', load: ds.pgLoad || '', lastSave };
+    }
+    return { ok: false, reason: h || 'not_running' }; // no-editor | no-tinymce | not_running
+  }
+
+  // 에디터를 못 찾았을 때 이유를 가리기 위한 정보. 개수와 사이트 설정 이름, 경로(주소의 ? 앞)만 담고 본문은 없다
+  function pageDiag() {
+    const frames = [...document.querySelectorAll('iframe')];
+    let sameOriginFrames = 0;
+    for (const f of frames) {
+      try {
+        if (f.contentDocument) sameOriginFrames++;
+      } catch {
+        /* 교차 출처 iframe */
+      }
+    }
+    return {
+      site: ADAPTER.name,
+      path: location.pathname,
+      editables: document.querySelectorAll('[contenteditable]').length,
+      frames: frames.length,
+      sameOriginFrames,
+    };
+  }
+
+  // 에디터를 찾아 붙여넣기 감지를 단다. force가 아니면 이미 잡은 에디터가 살아 있을 때 그대로 쓴다
+  function attach(force) {
+    if (!force && editor && editor.isConnected) return editor;
     const ed = findEditor();
-    if (!ed) return { error: 'no_editor' };
+    if (!ed) return null;
     editor = ed;
     doc = ed.ownerDocument;
     const win = doc.defaultView;
@@ -73,19 +112,36 @@
       win.addEventListener('paste', onPaste, true); // 에디터의 처리보다 먼저 본다
       watched.add(win);
     }
-    const text = flatten();
-    const found = [];
-    for (const [type, re] of PATTERNS) {
-      for (const m of text.matchAll(re)) found.push({ type, text: m[0], start: m.index });
-    }
-    found.sort((a, b) => a.start - b.start);
-    items = found.map((f, i) => ({ ...f, itemId: `it-${i}` }));
+    return ed;
+  }
+
+  // 수집 (FR-01): 에디터를 찾고 본문을 한 문자열로 편다. 위치 지도는 스냅샷 ID와 함께 여기에 둔다
+  function collect() {
+    if (!attach(true)) return { error: 'no_editor', diag: pageDiag() };
+    const flat = flatten();
+    const id = `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    collected = { id, segs: flat.segs };
     return {
-      adapter: ADAPTER.name,
+      text: flat.text,
+      snapshotId: id,
+      site: { name: ADAPTER.name, label: ADAPTER.label },
       inFrame: doc !== document,
-      hook: document.documentElement.dataset.pgHook || '',
-      items: items.map(({ itemId, type, text }) => ({ itemId, type, text })),
+      hook: ADAPTER.saveGuard ? hookStatus() : null,
+      capabilities: {
+        insertModes: ADAPTER.canEmbed ? ['embed', 'upload'] : [],
+        defaultMode: ADAPTER.defaultMode || (ADAPTER.canEmbed ? 'embed' : 'upload'),
+        saveGuard: ADAPTER.saveGuard,
+      },
     };
+  }
+
+  // 분석 결과를 받는다. 결과가 온 뒤에야 위치 지도를 바꾸므로, 분석이 실패해도 이전 결과로 계속 쓸 수 있다
+  function setResult(id, list) {
+    if (!collected || collected.id !== id) return false;
+    segs = collected.segs;
+    items = list;
+    collected = null;
+    return true;
   }
 
   // 항목 위치의 글자 크기, 글자색, ascent, descent, 줄 너비
@@ -169,10 +225,16 @@
   const same = (a, b) => norm(a).trim() === norm(b).trim();
   const blank = (s) => norm(s).trim() === '';
 
+  // parent의 글자에서 child의 글자를 뺀 것 (감싼 요소에 버튼 글자가 들어 있어도 "그림만 든 블록"으로 보기 위해)
+  const textOutside = (parent, child) => parent.textContent.replace(child.textContent, '');
+
   // img가 글자가 있는 문단 안에 들어 있는가 (에디터 맨 위 단계나 그림만 든 블록이면 아니다)
   function inTextBlock(img) {
     const b = img.isConnected && img.parentElement && img.parentElement.closest(TEXT_BLOCK);
-    return !!b && b !== editor && editor.contains(b) && !blank(b.textContent);
+    if (!b || b === editor || !editor.contains(b)) return false;
+    // 사이트가 감싼 요소(버튼 글자 포함) 안에 있으면 그 글자는 빼고 본다
+    const holder = ADAPTER.imageWrapper ? img.closest(ADAPTER.imageWrapper) : null;
+    return !blank(holder && b.contains(holder) ? textOutside(b, holder) : b.textContent);
   }
 
   function stripTrailingBr(block) {
@@ -198,16 +260,22 @@
   // 기본 보정: 블록으로 들어간 이미지를 붙여넣은 자리로 옮기고, 붙여넣기로 쪼개진 문단을 다시 합친다.
   // 에디터가 문단을 새 요소로 다시 만들어도 알아보도록, 요소가 아니라 붙여넣기 직전의 앞뒤 글자로 자리를 찾는다.
   function fix(img, ctx, p) {
-    if (ADAPTER.canEmbed && p.mode === 'upload') {
-      // 플랫폼이 붙인 이미지 블록 속성을 떼어 내려고, 같은 주소의 새 img로 바꾼다
+    if (ADAPTER.replaceOnUpload && p.mode === 'upload') {
+      // 플랫폼이 붙인 이미지 블록 속성을 떼어 내려고, 같은 주소의 새 img로 바꾼다 (티스토리)
       const fresh = doc.createElement('img');
       fresh.src = img.currentSrc || img.src;
       img.replaceWith(fresh);
       img = fresh;
     }
+    // 사이트가 이미지를 버튼 등과 함께 감싸 넣는 경우 (디시 div.imgwrap). 감싼 요소째로 다루고, 보정 뒤에는 img만 남긴다
+    const holder = ADAPTER.imageWrapper ? img.closest(ADAPTER.imageWrapper) : null;
+    if (holder) {
+      const host = holder.parentElement && holder.parentElement.closest(TEXT_BLOCK);
+      if (host && host !== editor && editor.contains(host) && !blank(textOutside(host, holder))) holder.replaceWith(img); // 감싼 요소가 문단 안에 있으면 그 자리에 img만
+    }
     if (!inTextBlock(img)) {
-      let wrap = img; // 그림만 든 블록 (figure, span, 빈 p 등)
-      while (wrap.parentElement && wrap.parentElement !== editor && blank(wrap.parentElement.textContent)) wrap = wrap.parentElement;
+      let wrap = holder && holder.isConnected ? holder : img; // 그림만 든 블록 (figure, span, 빈 p, 사이트의 감싼 요소 등)
+      while (wrap.parentElement && wrap.parentElement !== editor && blank(textOutside(wrap.parentElement, wrap))) wrap = wrap.parentElement;
       const prev = wrap.previousElementSibling;
       const next = wrap.nextElementSibling;
       const { head, tail } = ctx;
@@ -319,9 +387,9 @@
     }
   }
 
-  // 티스토리: 저장될 HTML에서 우리 이미지가 문단 안에 남는지 (tistory-main.js가 계산해 문서에 남긴다)
+  // 저장 보정 모듈이 있는 사이트: 저장될 HTML에서 우리 이미지가 문단 안에 남는지 (tinymce-guard.js가 계산해 문서에 남긴다)
   function saveCheck() {
-    if (ADAPTER.name !== 'tistory') return undefined;
+    if (!ADAPTER.saveGuard) return undefined;
     delete document.documentElement.dataset.pgSaveCheck;
     document.dispatchEvent(new CustomEvent('pg:check')); // 페이지 문맥의 리스너가 바로 실행된다
     return document.documentElement.dataset.pgSaveCheck || '연결 안 됨';
@@ -348,6 +416,7 @@
     }
     const before = describe(img);
     const src = srcKind(img);
+    const attrs = [...img.attributes].map((a) => a.name).join(', '); // 진단용: 플랫폼이 넣은 img의 속성 이름만
     let { reason, img: placed } = fix(img, ctx, p);
     img = placed;
     await settle();
@@ -370,6 +439,7 @@
       ...offset(img),
       structure: `${before} → ${describe(img)}${refixed ? ' (다시 보정함)' : ''}`,
       src,
+      attrs,
       saveCheck: saveCheck(),
       url: /^https?:/.test(img.currentSrc || img.src) ? img.currentSrc || img.src : '', // 플랫폼이 올린 이미지 주소 (HTML 모드 시험용)
       ms: Math.round(performance.now() - ctx.t0),
@@ -444,10 +514,12 @@
   }
 
   chrome.runtime.onMessage.addListener((m, _sender, reply) => {
-    if (m.type === 'ANALYZE') reply(analyze());
+    if (m.type === 'COLLECT') reply(collect());
+    else if (m.type === 'SET_RESULT') reply(setResult(m.snapshotId, m.items));
     else if (m.type === 'STYLE') reply(Object.fromEntries(m.itemIds.map((id) => [id, measure(items.find((i) => i.itemId === id))])));
     else if (m.type === 'PENDING_SET') {
       pending = m.pending;
+      attach(false); // 탐지 뒤 에디터가 새로 만들어졌어도 붙여넣기를 놓치지 않게
       reply(true);
     }
   });

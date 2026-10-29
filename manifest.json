@@ -1,20 +1,21 @@
 {
   "manifest_version": 3,
   "name": "개인정보 난독화 프로토타입",
-  "version": "0.5",
-  "description": "FR-06~09 프로토타입: 선택, 이미지 변환, 복사, 인라인 보정 (데모 페이지, 티스토리)",
+  "version": "0.6.5",
+  "description": "UI–엔진–난독화 구조 프로토타입: 가짜 탐지, 선택, 이미지 변환, 복사, 인라인 보정 (데모 페이지, 티스토리, 디시인사이드 진단용)",
   "permissions": [
     "sidePanel",
-    "clipboardWrite"
+    "clipboardWrite",
+    "storage"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "engine/service-worker.js"
   },
   "action": {
     "default_title": "개인정보 난독화"
   },
   "side_panel": {
-    "default_path": "sidepanel.html"
+    "default_path": "ui/sidepanel.html"
   },
   "content_scripts": [
     {
@@ -22,10 +23,17 @@
         "file:///*demo.html",
         "http://localhost/*",
         "http://127.0.0.1/*",
-        "https://*.tistory.com/manage/*"
+        "https://*.tistory.com/manage/*",
+        "https://gall.dcinside.com/board/write*",
+        "https://gall.dcinside.com/board/modify*",
+        "https://gall.dcinside.com/mgallery/board/write*",
+        "https://gall.dcinside.com/mgallery/board/modify*",
+        "https://gall.dcinside.com/mini/board/write*",
+        "https://gall.dcinside.com/mini/board/modify*"
       ],
       "js": [
-        "content.js"
+        "engine/content/platforms.js",
+        "engine/content/core.js"
       ]
     },
     {
@@ -33,8 +41,9 @@
         "https://*.tistory.com/manage/*"
       ],
       "js": [
-        "tistory-main.js"
+        "engine/guards/tinymce-guard.js"
       ],
+      "run_at": "document_start",
       "world": "MAIN"
     }
   ]
