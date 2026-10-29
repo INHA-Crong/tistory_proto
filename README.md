@@ -266,13 +266,16 @@ pg-proto/
 │  └─ guards/
 │     └─ tinymce-guard.js   저장 보정 모듈 (페이지 문맥): 저장·불러오기 때 우리 이미지를 문장 안에 지킴
 └─ obfuscation/             난독화: 이미지 만들기만
-   ├─ render-worker.js      FR-07 렌더러 (Web Worker + OffscreenCanvas)
+   ├─ render-worker.js      FR-07 렌더러 (Web Worker + OffscreenCanvas). 사인파(wave) 왜곡
+   ├─ lib/
+   │  ├─ opentype.min.js     opentype.js 1.3.4: 영문 글자 윤곽선 읽기 (그리는 단계 wave)
+   │  └─ LICENSE-opentype.txt
    └─ fonts/
-      ├─ GamjaFlower-KSX.ttf          한글용 (KS X 1001 한글 2,350자 + ASCII 부분집합)
-      ├─ PermanentMarker-Regular.ttf  영문용
-      ├─ Silkscreen-Regular.ttf       숫자·기호용 (픽셀 폰트)
+      ├─ Gaegu-Regular.ttf            한글용 (KS X 1001 한글 2,350자 + ASCII)
+      ├─ AmaticSC-Regular.ttf         영문용
+      ├─ IndieFlower-Regular.ttf      숫자·기호용
       ├─ coverage.json                폰트마다 들어 있는 글자 목록
-      └─ OFL-*.txt, LICENSE-*.txt     폰트 라이선스
+      └─ OFL-*.txt                    폰트 라이선스
 ```
 
 `manifest.json`의 핵심은 다음과 같습니다.
@@ -344,8 +347,8 @@ UI             --api.copy()----------> 엔진 입구
 2. 패널이 열리면 엔진 입구(`engine/api.js`)의 `startWorker()`가 `new Worker('../obfuscation/render-worker.js')`로 렌더링 워커를 만들고 `INIT`을 보냅니다. UI는 `PGApi.onStatus`로 워커 상태를 받습니다.
 3. 워커의 `init()`이 폰트를 준비합니다.
    1. `fonts/coverage.json`(워커 기준 경로라 실제로는 `obfuscation/fonts/coverage.json`)을 읽어 폰트마다 "들어 있는 글자" 집합(`Set`)을 만듭니다.
-   2. 폰트 파일을 `fetch`로 읽어 `new FontFace('PG-Hangul', 파일내용)`처럼 만들고, `load()`한 뒤 `self.fonts.add()`로 워커에 등록합니다. 숫자와 기호는 같은 Silkscreen 파일을 쓰므로 한 번만 등록합니다.
-   3. `selfTest()`로 폰트가 정말 적용되는지 확인합니다. 시험 글자(`가`, `A`, `1`, `@`)를 그 폰트와 `monospace`로 각각 64×64 캔버스에 그려 픽셀을 비교합니다. 같으면 폰트가 적용되지 않고 대체 글꼴로 그려진 것이므로 `font_fallback(종류)` 오류를 냅니다.
+   2. 폰트 파일을 `fetch`로 읽어 `new FontFace('PG-Hangul', 파일내용)`처럼 만들고, `load()`한 뒤 `self.fonts.add()`로 워커에 등록합니다. 숫자와 기호는 같은 IndieFlower 파일을 쓰므로 한 번만 등록합니다. 그리는 단계 wave를 쓰는 종류(영문)는 같은 파일을 `opentype.parse()`로도 읽어 둡니다. opentype.js는 워커 맨 위의 `importScripts('lib/opentype.min.js')`로 불러옵니다 (MV3 확장은 CDN 코드를 쓸 수 없어 확장 안에 넣었습니다). 파일을 찾지 못하거나 해석에 실패하면 `font_load_failed`입니다.
+   3. `selfTest()`로 폰트가 정말 적용되는지 확인합니다. 한글, 숫자·기호는 시험 글자(`가`, `1`, `@`)를 그 폰트와 `monospace`로 각각 64×64 캔버스에 그려 픽셀을 비교합니다. 같으면 폰트가 적용되지 않고 대체 글꼴로 그려진 것이므로 `font_fallback(종류)` 오류를 냅니다. 영문은 윤곽선을 직접 칠해 대체 글꼴로 그려질 일이 없으므로, 시험 글자 `A`의 글리프 번호가 0이면 `font_fallback(latin)`을 냅니다.
 4. 성공하면 워커가 `READY {ok: true}`를 보내고, 패널 맨 위에 "렌더링 워커 준비됨"이 나옵니다. 실패하면 `READY {ok: false, reason}`을 보내고, 빨간 글씨로 이유가 나오며 변환 버튼이 꺼집니다.
 
 워커에서 그리는 이유는 두 가지입니다. 그리는 동안 패널 화면이 멈추지 않고, 한 항목이 오래 걸리면 워커를 통째로 끝내(`terminate()`) 확실히 멈출 수 있습니다.
@@ -408,36 +411,33 @@ UI             --api.copy()----------> 엔진 입구
 1. **입력 검사.** 빈 문자열이거나 64자를 넘거나 줄바꿈 같은 제어 문자가 있으면 `invalid_text`로 실패합니다.
 2. **글자 분류.** `classify()`가 글자마다 공백·한글·영문·숫자·기호로 나눕니다.
 3. **글자 확인.** 그 종류의 폰트에 없는 글자가 하나라도 있으면 항목 전체를 `unsupported_char`로 실패시킵니다. 캔버스는 폰트에 없는 글자를 시스템 글꼴로 몰래 대신 그리기 때문에, 그리기 전에 막아야 원문 글자가 그대로 노출되지 않습니다. 예를 들어 `뷁`은 2,350자 밖이라 거부됩니다.
-4. **난수 씨앗.** `SHA-256("proto-1|문자열|글자크기|배율")`의 앞 4바이트로 난수 생성기(mulberry32)를 시작합니다. 같은 입력은 항상 같은 그림이 됩니다.
-5. **그림 크기 정하기.** `s`는 배율(2)입니다.
+4. **난수 씨앗 (`seedFrom`).** `SHA-256("proto-2|문자열|글자크기|배율")`의 앞 4바이트로 난수 생성기(mulberry32)를 시작합니다. 같은 입력은 항상 같은 그림이 됩니다. wave는 난수를 쓰지 않습니다.
+5. **배치 계획 (`planGlyphs`).** `s`는 배율(2)입니다.
    - `H = round((ascent + descent) × s)`: 그림 높이. 본문 글자 상자의 높이와 같습니다.
    - `base = round(ascent × s)`: 그림 위끝에서 글자 기준선까지의 거리입니다.
-   - `px = 글자 크기 × s`: 그릴 폰트 크기입니다.
-6. **글자마다 배치 계획.**
-   1. 종류별 폰트로 `measureText`를 불러 진행 폭(다음 글자까지의 거리)과 잉크 상자(실제로 칠해지는 영역)를 잽니다.
-   2. 회전각, 기울임, 세로 흔들림을 아래 표의 범위 안에서 난수로 정합니다.
-   3. `extents()`가 잉크 상자의 네 꼭짓점에 기울임과 회전을 적용해, 변형된 글자가 실제로 차지할 상자를 계산합니다.
-   4. 변형된 글자가 그림 위아래(1px 여유)를 벗어나면 그 글자만 비율 `f`로 줄입니다. 그래서 그림 높이는 항상 `H`로 유지됩니다.
-   5. 가로 위치는 이렇게 정합니다. 글자 중심은 `pen + max(왼쪽 잉크 폭, 진행 폭/2)`이고, 다음 `pen`은 `중심 + max(오른쪽 잉크 폭, 진행 폭/2) + px × 0.04`입니다. 회전해서 넓어진 글자도 옆 글자와 겹치지 않습니다.
-   6. 공백은 그리지 않고 `px × 0.3`만큼 띄웁니다.
-7. **그리기.** 너비 `W = ceil(pen + 여백)`, 높이 `H`인 새 OffscreenCanvas를 만듭니다. 글자색은 본문 글자색이고 배경은 투명합니다. 글자마다 아래 순서로 변형한 뒤 `fillText`로 그립니다.
-   - `translate(중심, base + 흔들림)`
-   - `rotate(회전각)`
-   - `transform(기울임)`
-   - `scale(f)`
-8. **자체 점검.** 칠해진 픽셀이 하나도 없으면 `self_check_failed`로 실패합니다.
-9. **내보내기.** `convertToBlob({type: 'image/png'})`로 PNG를 만듭니다. 코드가 PNG에 텍스트 정보를 넣지 않으므로 원문이 파일 안에 남지 않습니다.
-10. **알파 지문.** 같은 픽셀의 알파(투명도) 바이트만 모아 SHA-256을 구합니다. 나중에 붙여넣은 그림이 우리 것인지 확인할 때 씁니다 (5.8 참고).
+   - `px = 글자 크기 × s`: 그릴 폰트 크기, `u = px / 17`: wave 단위, `A = 왜곡 강도 × u`: 진폭입니다.
+   1. 종류별 폰트로 `measureText`를 불러 진행 폭과 잉크 상자를 잽니다.
+   2. 회전각, 기울임, 세로 흔들림을 이 순서로 아래 표의 범위 안에서 난수로 정하고, `extents()`가 변형된 글자 상자를 계산합니다.
+   3. 위아래에 그 글자의 wave 여백 `1.1·A`와 1px을 둡니다. 변형된 글자 상자의 **높이**가 그 안쪽 높이를 넘을 때만 그 글자를 비율 `f`로 줄이고, 넘지 않으면 크기는 그대로 두고 그 범위 안으로 세로 위치만 옮깁니다. 그래서 그림 높이는 항상 `H`입니다.
+   4. 가로 위치는 이렇게 정합니다. 글자 중심은 `pen + max(왼쪽 잉크 폭, 진행 폭/2)`이고, 다음 `pen`은 `중심 + max(오른쪽 잉크 폭, 진행 폭/2)`이며, 글자 사이에 `px × 0.04`를 띄웁니다. 공백은 그리지 않고 `px × 0.3`만큼 띄웁니다.
+   5. 너비 `W`는 마지막 글자 끝 + 양쪽 여백입니다. 여백은 `ceil(s)`px과 양 끝 글자의 `0.7·A`입니다.
+   6. wave 방식과 왜곡 강도가 같은 글자끼리 한 레이어로 묶습니다. 지금 설정에서는 한글(후처리, 2), 숫자·기호(후처리, 3), 영문(그리는 단계, 2)입니다.
+6. **그리기 (`drawPng`).** 레이어마다 `W × H` 투명 캔버스에 그린 뒤 하나로 합성합니다. 글자색은 본문 글자색, 배경은 투명입니다. wave 이동량은 `d(x, y) = (0.7·A·sin(y/(4u)), 1.1·A·sin(x/(5u)))`이고 (설계서 3.3.4, `난독화/wave_bench.html`과 같은 식), 모든 레이어가 같은 캔버스 좌표를 써서 종류가 섞여도 파도가 이어집니다.
+   1. **후처리 wave (한글, 숫자·기호).** `translate(중심, 기준선)`, `rotate`, `transform(기울임)`, `scale(f)` 뒤 `fillText`로 그리고, `pixelWave()`가 결과 픽셀 `q`마다 원본의 `q + d(q)`에서 알파만 보간해 가져옵니다. 색은 본문 글자색으로 채웁니다 (색까지 보간하면 가장자리가 어두워집니다).
+   2. **그리는 단계 wave (영문).** opentype.js의 `getPath()`로 윤곽선을 얻고, `tracePath()`가 점마다 글자별 변환(위와 같은 순서)을 먼저 적용한 뒤 1px 이하 조각으로 쪼개 `makeInvWarp()`(`q + d(q) = p`를 뉴턴법으로 푸는 역함수)로 옮겨 칠합니다. 후처리를 거치지 않아 왜곡이 두 번 걸리지 않습니다.
+7. **자체 점검.** 칠해진 픽셀이 하나도 없으면 `self_check_failed`로 실패합니다.
+8. **내보내기.** `convertToBlob({type: 'image/png'})`로 PNG를 만듭니다. 코드가 PNG에 텍스트 정보를 넣지 않으므로 원문이 파일 안에 남지 않습니다.
+9. **알파 지문.** 같은 픽셀의 알파(투명도) 바이트만 모아 SHA-256을 구합니다. 나중에 붙여넣은 그림이 우리 것인지 확인할 때 씁니다 (5.8 참고).
 
-종류별 폰트와 왜곡 범위는 `obfuscation/render-worker.js` 맨 위 `CLASSES`에 있습니다.
+종류별 설정은 설계서 3.3.4를 따르며 `obfuscation/render-worker.js` 맨 위 `CLASSES`에 있습니다. 값을 바꾸면 차단 시험을 다시 해야 합니다. 그리는 단계 wave의 강도는 5 이하로 둡니다 (약 5.1부터 사인파가 접혀 후처리와 같은 모양을 만들 수 없음).
 
-| 종류 | 폰트 | 회전 | 기울임 | 세로 흔들림 |
-| --- | --- | --- | --- | --- |
-| 한글 | GamjaFlower | ±12° | ±0.20 | 글자 크기의 ±5% |
-| 영문 | PermanentMarker | ±6° | ±0.12 | ±3% |
-| 숫자 | Silkscreen | ±6° | ±0.12 | ±3% |
-| 기호 | Silkscreen | 0 | 0 | 0 |
-| 공백 | 그리지 않음 | | | |
+| 종류 | 폰트 | 시험 글자 | 회전 | 기울임 | 세로 흔들림 | wave 방식 | 왜곡 강도 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 한글 | Gaegu | 가 | ±12° | ±0.20 | 글자 크기의 ±5% | 후처리 | 2 |
+| 영문 | AmaticSC | A | ±6° | ±0.12 | ±3% | 그리는 단계 | 2 |
+| 숫자 | IndieFlower | 1 | ±6° | ±0.12 | ±3% | 후처리 | 3 |
+| 기호 | IndieFlower | @ | 0 | 0 | 0 | 후처리 | 3 |
+| 공백 | 그리지 않음 | | | | | | |
 
 워커가 돌려주는 결과(`RENDERED`)는 다음과 같습니다.
 
@@ -652,7 +652,7 @@ UI와 엔진 입구 사이는 메시지가 아니라 같은 페이지 안의 함
 | 분석 실패, 서버 응답 오류 | (가짜) 서버가 5초 안에 답하지 않음 (5.2) |
 | 페이지와 연결이 끊겼습니다. 다시 탐지해 주세요. | 분석 도중 탭이 바뀌거나 새로고침됨 |
 | 본문 수정 시 하이라이트 위치가 깨질 수 있습니다. | 변환을 시작할 때 나오는 안내 (FR-07.8) |
-| 폰트: GamjaFlower, … | 이 그림에 실제로 쓴 폰트 |
+| 폰트: Gaegu, … | 이 그림에 실제로 쓴 폰트 |
 | 줄보다 넓어 같은 줄 정렬이 안 될 수 있습니다 | 그림 너비가 문단 너비보다 큼 |
 | 변환에 실패했습니다. 다시 시도해주세요. (코드) | 그 항목만 실패. 코드는 아래 표 참고 |
 | 이미지가 복사되었습니다. 개인 정보를 지우고 Ctrl+V하세요. | 클립보드 쓰기 성공, 붙여넣기 대기 등록됨 |
@@ -702,7 +702,7 @@ UI와 엔진 입구 사이는 메시지가 아니라 같은 페이지 안의 함
 | 확장을 새로고침한 뒤 반응이 없음 | 이미 열려 있던 탭에는 옛 콘텐츠 스크립트가 남아 연결이 끊깁니다. 페이지와 패널을 모두 새로 여세요. |
 | "폰트를 불러오지 못해 변환할 수 없습니다 (… reading 'add' …)" | 워커에서 `self.fonts`를 쓸 수 없는 환경입니다. D-15 실패이므로 설계서의 대안(사이드 패널 주 스레드에서 그리기)이 필요합니다. |
 | "폰트를 불러오지 못해 변환할 수 없습니다 (font_fallback(…))" | 폰트는 읽었지만 그림에 적용되지 않았습니다. `obfuscation/fonts` 폴더의 파일이 온전한지 확인하세요. |
-| "폰트를 불러오지 못해 변환할 수 없습니다 (Failed to fetch)" | 폰트 파일을 찾지 못했습니다. v0.5의 `fonts/` 폴더를 `obfuscation/fonts/`로 옮겼는지 확인하세요. |
+| "폰트를 불러오지 못해 변환할 수 없습니다 (font_load_failed)" | 폰트 파일, `coverage.json`, `lib/opentype.min.js`를 찾지 못했거나 영문 폰트 해석에 실패했습니다. `obfuscation/fonts/`, `obfuscation/lib/`에 파일이 다 있는지 확인하세요. |
 | 변환 실패 `unsupported_char` | 그 항목에 폰트에 없는 글자가 있습니다. 11장에서 부분집합 범위를 넓힐 수 있습니다. |
 | "클립보드에 저장을 실패했습니다" | 패널이 포커스를 잃은 상태일 수 있습니다. 패널 안을 한 번 클릭하고 다시 누르세요. |
 | Ctrl+V 해도 결과 줄이 안 나옴 | 이 탭에서 복사하지 않았거나(대기 항목 없음), 에디터 밖에 붙여 넣었거나, 다른 그림을 붙여 넣은 경우입니다. 설계상 이때는 아무것도 하지 않습니다. |
@@ -746,7 +746,7 @@ UI와 엔진 입구 사이는 메시지가 아니라 같은 페이지 안의 함
 | 새 사이트 추가 | `engine/content/platforms.js`에 항목 하나, `manifest.json`의 `content_scripts`에 그 주소 |
 | 티스토리에 넣는 방식의 기본값 | `ui/sidepanel.js`의 `insertMode`, `ui/sidepanel.html`의 `checked` |
 | 클립보드에 함께 넣는 표시 글자 | `engine/api.js`와 `engine/content/core.js`의 `MARK_TEXT` (두 곳이 같아야 함) |
-| 종류별 폰트와 왜곡 강도 | `obfuscation/render-worker.js`의 `CLASSES` (`rot`, `shear`, `jitter`) |
+| 종류별 폰트와 변형 범위, wave 방식과 강도 | `obfuscation/render-worker.js`의 `CLASSES` (`rot`, `shear`, `jitter`, `wave`, `strength`), wave 단위는 `WAVE_BASE_PX` |
 | 같은 입력의 모양 바꾸기 | `obfuscation/render-worker.js`의 `VERSION` (씨앗에 들어감) |
 | 배율 | `engine/api.js`의 `renderOne()` 안 `scale: 2` |
 | 변환 제한 시간 | `engine/api.js`의 `RENDER_TIMEOUT_MS` |
@@ -764,36 +764,19 @@ UI와 엔진 입구 사이는 메시지가 아니라 같은 페이지 안의 함
 
 | 폰트 | 출처 | 라이선스 | 비고 |
 | --- | --- | --- | --- |
-| GamjaFlower | google/fonts (`ofl/gamjaflower`) | SIL OFL 1.1 | 원본 12.6MB를 1.0MB로 줄인 부분집합 |
-| PermanentMarker | google/fonts (`apache/permanentmarker`) | Apache 2.0 | 원본 그대로 |
-| Silkscreen | google/fonts (`ofl/silkscreen`) | SIL OFL 1.1 | 원본 그대로 |
+| Gaegu | google/fonts (`ofl/gaegu`) | SIL OFL 1.1 | 원본 그대로 (3.2MB). 원래 KS X 1001 한글 2,350자 + ASCII(`` ` `` 제외)만 들어 있음 |
+| AmaticSC | google/fonts (`ofl/amaticsc`) | SIL OFL 1.1 | 원본 그대로 |
+| IndieFlower | google/fonts (`ofl/indieflower`) | SIL OFL 1.1 | 원본 그대로 |
 
-원본 GamjaFlower는 12.6MB라 패널을 열 때마다 읽기에 무거워서, KS X 1001 한글 2,350자와 ASCII만 남겼습니다. 그 밖의 한글이 들어간 항목은 `unsupported_char`로 거부됩니다.
+Gaegu에 없는 한글(예: `뷁`)이 들어간 항목은 `unsupported_char`로 거부됩니다. 따로 부분집합을 만들지 않았습니다.
 
-부분집합을 다시 만들려면 아래처럼 합니다 (fontTools 필요: `pip install fonttools`). 명령은 `obfuscation` 폴더 안에서 실행합니다. `coverage.json`의 키가 워커 기준 경로(`fonts/…`)여야 하기 때문입니다.
+폰트를 바꾸면 `coverage.json`을 다시 만듭니다 (fontTools 필요: `pip install fonttools`). 명령은 `obfuscation` 폴더 안에서 실행합니다. `coverage.json`의 키가 워커 기준 경로(`fonts/…`)여야 하기 때문입니다.
 
 ```bash
-# 1) KS X 1001 한글 2,350자 + ASCII 목록 만들기
-python3 - <<'PY'
-chars = []
-for hi in range(0xB0, 0xC9):
-    for lo in range(0xA1, 0xFF):
-        try:
-            chars.append(bytes([hi, lo]).decode('euc_kr'))
-        except UnicodeDecodeError:
-            pass
-open('ksx_unicodes.txt', 'w').write(','.join('U+%04X' % ord(c) for c in chars) + ',U+0020-007E')
-PY
-
-# 2) 부분집합 폰트 만들기 (원본 GamjaFlower-Regular.ttf 필요)
-pyftsubset GamjaFlower-Regular.ttf --unicodes="$(cat ksx_unicodes.txt)" \
-  --output-file=fonts/GamjaFlower-KSX.ttf --no-hinting
-
-# 3) coverage.json 다시 만들기 (폰트마다 들어 있는 글자 범위)
 python3 - <<'PY'
 import json
 from fontTools.ttLib import TTFont
-files = ['fonts/GamjaFlower-KSX.ttf', 'fonts/PermanentMarker-Regular.ttf', 'fonts/Silkscreen-Regular.ttf']
+files = ['fonts/Gaegu-Regular.ttf', 'fonts/AmaticSC-Regular.ttf', 'fonts/IndieFlower-Regular.ttf']
 cov = {}
 for f in files:
     ranges = []
@@ -821,7 +804,8 @@ PY
 | 본문 하이라이트 (FR-04) | 없음 |
 | 선택 상태 유지 (FR-06.5, `chrome.storage.session`) | 선택 상태와 변환한 그림은 저장하지 않음. 분석 결과만 탭별로 `chrome.storage.session`에 저장해, 패널을 다시 열면 되살림 |
 | 탭을 바꾸면 그 탭의 결과 보여 주기 (FR-05) | 없음. 패널을 열 때의 탭 결과만 되살림 |
-| 설정 파일 `obfuscation.json` | `obfuscation/render-worker.js`의 `CLASSES` 상수 |
+| 설정 파일 `obfuscation.json` | `obfuscation/render-worker.js`의 `CLASSES` 상수 (설계서 3.3.4도 상수로 둠) |
+| RENDERED 실패 사유 필드 `reason` (3.3.3) | `error`. 엔진 입구와 패널이 이 이름을 씀. 성공 응답에는 `scale`, `alphaPrint`(5.8)를 더 넣음 |
 | 클립보드 실패 시 다운로드 대체 | 없음. 실패 문구만 표시 |
 | 워커 LRU 캐시 | 없음 |
 | 플랫폼 어댑터와 `platforms.json` | `engine/content/platforms.js`에 세 가지(데모, 티스토리, 디시인사이드). 콘텐츠 스크립트가 바로 읽도록 JS 파일로 둠. DOM을 직접 고치는 경로만 있음 |
@@ -833,7 +817,7 @@ PY
 | 사용 불가 플랫폼 안내 (FR-10) | 없음 |
 | 평가용 일괄 렌더링 | 없음 |
 | 실행 취소(Ctrl+Z) 한 번에 보정 전으로 | 따로 처리하지 않음 |
-| 왜곡 강도를 OCR 평가로 정함 | 임시 값. 평가 전 |
+| 왜곡 강도를 OCR 평가로 정함 | 설계서 3.3.4의 시험 값을 그대로 씀. 시험은 표시 17px, 배율 한글·숫자 2, 영문 1이었고 프로토타입은 모든 종류를 배율 2로 그림. 이 프로토타입의 그림으로 다시 평가하지는 않음 |
 
 ---
 
