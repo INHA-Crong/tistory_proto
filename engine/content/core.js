@@ -144,7 +144,7 @@
     return true;
   }
 
-  // 항목 위치의 글자 크기, 글자색, ascent, descent, 줄 너비
+  // 항목 위치의 글자 크기, 글자색, ascent, descent, 줄 높이, 줄 너비
   function measure(item) {
     const node = item && nodeAt(item.start);
     const el = node && node.isConnected ? node.parentElement : editor;
@@ -156,11 +156,13 @@
     const m = ctx.measureText('가Hg');
     const block = el.closest(BLOCK) || editor;
     const bs = doc.defaultView.getComputedStyle(block);
+    const lineHeight = parseFloat(bs.lineHeight); // 'normal'이면 NaN. 렌더러는 이때 글자 상자 높이로 그린다
     return {
       fontSize: size,
       color: cs.color,
       ascent: m.fontBoundingBoxAscent || size * 0.9,
       descent: m.fontBoundingBoxDescent || size * 0.25,
+      lineHeight: Number.isFinite(lineHeight) ? lineHeight : undefined,
       maxWidth: block.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight),
     };
   }

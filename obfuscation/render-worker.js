@@ -1,21 +1,23 @@
-// 렌더링 워커 (FR-07, 설계서 3.3): 번들 폰트로 글자마다 회전·기울임·세로 흔들림을 주고, 사인파(wave)로 휘어 투명 PNG를 만든다.
+// 렌더링 워커 (FR-07, 설계서 3.3): 번들 폰트로 글자마다 회전·기울임을 주고, 사인파(wave)로 휘어 투명 PNG를 만든다.
 // 한글과 숫자·기호는 fillText로 그린 뒤 픽셀을 옮기고(후처리 wave), 영문은 윤곽선을 휜 뒤 칠한다(그리는 단계 wave).
 // 원문은 이 워커 밖(서버, 로그)으로 나가지 않는다.
 importScripts('lib/opentype.min.js');
 
 const VERSION = 'proto-2';
-// 종류별 설정 (설계서 3.3.4). 값을 바꾸면 차단 시험을 다시 한다
-// rot: 회전 ±도, shear: 기울임 ±(가로 기울기 비율), jitter: 세로 흔들림 ±(글자 크기 비율)
+// 종류별 설정 (설계서 3.3.4를 실험(experiments/)으로 고친 값). 값을 바꾸면 차단 시험을 다시 한다
+// rot: 회전 ±도, shear: 기울임 ±(가로 기울기 비율)
 // wave: 'post'(후처리) 또는 'draw'(그리는 단계), strength: 왜곡 강도 (그리는 단계는 5 이하. 넘으면 사인파가 접힘)
+// size: 글자 크기 비율. 기준 글자(가, x, 0)의 잉크 높이를 NanumGothic과 같게 맞춘 값으로, 실험과 같은 조건이다
 const CLASSES = {
-  hangul: { name: 'Gaegu', family: 'PG-Hangul', file: 'fonts/Gaegu-Regular.ttf', rot: 12, shear: 0.2, jitter: 0.05, wave: 'post', strength: 2, test: '가' },
-  latin: { name: 'AmaticSC', family: 'PG-Latin', file: 'fonts/AmaticSC-Regular.ttf', rot: 6, shear: 0.12, jitter: 0.03, wave: 'draw', strength: 2, test: 'A' },
-  digit: { name: 'IndieFlower', family: 'PG-Digit', file: 'fonts/IndieFlower-Regular.ttf', rot: 6, shear: 0.12, jitter: 0.03, wave: 'post', strength: 3, test: '1' },
-  symbol: { name: 'IndieFlower', family: 'PG-Digit', file: 'fonts/IndieFlower-Regular.ttf', rot: 0, shear: 0, jitter: 0, wave: 'post', strength: 3, test: '@' },
+  hangul: { name: 'EastSeaDokdo', family: 'PG-Hangul', file: 'fonts/EastSeaDokdo-Regular.ttf', rot: 12, shear: 0.2, wave: 'post', strength: 2, size: 1.844, test: '가' },
+  latin: { name: 'PatrickHand', family: 'PG-Latin', file: 'fonts/PatrickHand-Regular.ttf', rot: 0, shear: 0, wave: 'draw', strength: 3, size: 1.1535, test: 'A' },
+  digit: { name: 'ShortStack', family: 'PG-Digit', file: 'fonts/ShortStack-Regular.ttf', rot: 0, shear: 0, wave: 'post', strength: 3, size: 1.1268, test: '1' },
+  symbol: { name: 'ShortStack', family: 'PG-Digit', file: 'fonts/ShortStack-Regular.ttf', rot: 0, shear: 0, wave: 'post', strength: 3, size: 1.1268, test: '@' },
 };
 const WAVE_BASE_PX = 17; // wave 단위 u = 그리는 글자 크기 / 17 (본문 17px, 배율 1이면 u = 1)
 const SPACE = 0.3; // 공백 폭 (글자 크기 비율)
 const GAP = 0.04; // 글자 상자 사이 간격 (글자 크기 비율)
+const LINE_FILL = 1.5; // 그림 높이의 최대치 (글자 크기 비율). 줄 높이를 알 때만 쓴다
 
 let coverage = {};
 const outlines = {}; // 폰트 파일 → opentype.js 폰트 (그리는 단계 종류만)
@@ -108,8 +110,13 @@ function extents(t, adv, rot, sh) {
 
 // 그리기 계획: 이미지 크기와 글자마다 변형 값, 위치, 레이어를 정한다 (설계서 3.3.4 크기와 배치)
 function planGlyphs(chars, style, s, rand) {
-  const H = Math.round((style.ascent + style.descent) * s); // 이미지 높이 = 본문 글자 상자
-  const base = Math.round(style.ascent * s);                  // 위끝에서 기준선까지
+  // 이미지 높이: 본문 줄 높이를 알면 글자 크기 × 1.5까지 쓰되 줄 높이 − 1px을 넘지 않게 하고(글자 상자 위아래로 반씩),
+  // 모르면 본문 글자 상자 (설계서). 그림이 줄 높이를 넘지 않으므로 줄 간격은 그대로이고, 기준선은 본문과 같은 자리에 둔다.
+  // 1px은 반올림으로 줄이 벌어지지 않게 남긴다. 티스토리 본문(16px, 줄 높이 28px)에서는 24px이다
+  const box = style.ascent + style.descent;
+  const line = style.lineHeight > box + 1 ? Math.max(box, Math.min(style.fontSize * LINE_FILL, style.lineHeight - 1)) : box;
+  const H = Math.round(line * s);
+  const base = Math.round(((line - box) / 2 + style.ascent) * s); // 위끝에서 기준선까지
   const px = style.fontSize * s;                              // 그리는 글자 크기
   const u = px / WAVE_BASE_PX;
   const pad = Math.ceil(s);
@@ -121,21 +128,21 @@ function planGlyphs(chars, style, s, rand) {
     const cls = classify(ch);
     if (cls === 'space') { pen += px * SPACE; continue; }
     const k = CLASSES[cls];
-    const font = `${px}px "${k.family}"`;
+    const font = `${px * k.size}px "${k.family}"`;
     m.font = font;
     const t = m.measureText(ch);
     const g = {
       ch, k, font, adv: t.width, A: k.strength * u,
       rot: ((rand() * 2 - 1) * k.rot * Math.PI) / 180,
       sh: (rand() * 2 - 1) * k.shear,
-      dy: (rand() * 2 - 1) * k.jitter * px,
     };
+    rand(); // 예전 세로 흔들림(지금은 없음) 자리. 같은 입력에서 같은 그림이 나오도록 난수 순서를 지킨다
     const e = extents(t, g.adv, g.rot, g.sh);
     // 위아래 wave 여백(1.1·A)과 가장자리 1px을 뺀 높이를 변형된 글자 상자가 넘을 때만 줄이고,
     // 넘지 않으면 크기는 그대로 두고 그 범위 안으로 세로 위치만 옮긴다
     const top = 1 + 1.1 * g.A, bottom = H - 1 - 1.1 * g.A;
     g.f = Math.min(1, (bottom - top) / (e.ymax - e.ymin));
-    g.by = Math.min(Math.max(base + g.dy, top - e.ymin * g.f), bottom - e.ymax * g.f);
+    g.by = Math.min(Math.max(base, top - e.ymin * g.f), bottom - e.ymax * g.f);
     const half = (g.adv * g.f) / 2;
     if (glyphs.length) pen += px * GAP;
     g.cx = pen + Math.max(-e.xmin * g.f, half);
@@ -182,7 +189,7 @@ function drawPng(plan) {
     } else {
       const inv = layer.A ? makeInvWarp(layer.A, u) : null;
       for (const g of layer.glyphs) {
-        const path = outlines[g.k.file].getPath(g.ch, -g.adv / 2, 0, px);
+        const path = outlines[g.k.file].getPath(g.ch, -g.adv / 2, 0, px * g.k.size);
         tracePath(x, path.commands, glyphXf(g), inv);
         x.fill();
       }
