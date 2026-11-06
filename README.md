@@ -1,6 +1,9 @@
 # 난독화 모듈 장착 안내
 
-개인정보 문자열을 받아, 사람은 읽을 수 있지만 OCR은 읽기 어려운 **투명 PNG**로 바꾸는 렌더링 워커입니다. 이 문서는 `obfuscation/` 폴더를 기존 확장 프로그램에 붙이는 방법만 설명합니다.
+개인정보 문자열을 받아, 사람은 읽을 수 있지만 OCR은 읽기 어려운 **투명 PNG**로 바꾸는 렌더링 워커입니다. 이 문서는 기존 확장 프로그램에 두 가지를 붙이는 방법을 설명합니다.
+
+- 난독화 모듈 `obfuscation/` (1~5장)
+- 저장 보정 `engine/guards/tinymce-guard.js` (6장): 티스토리에서 발행하거나 수정 화면을 열 때 난독화 이미지가 문장 밖으로 빠져 줄이 갈라지지 않게 지킵니다.
 
 ## 1. 들어 있는 것
 
@@ -194,3 +197,57 @@ PY
 2. `render('홍길동', style)`, `render('010-1234-5678', style)`, `render('abc123@example.com', style)`가 모두 `ok: true`인지 봅니다.
 3. 작성창에 넣었을 때 그림이 문장 안 같은 줄에 있고, 그 줄의 줄 간격이 다른 줄과 같은지 봅니다.
 4. `render('꽑', style)`이 `unsupported_char`로 실패하는지 봅니다.
+
+## 6. 저장 보정 장착 (발행·수정 화면 줄바꿈 방지)
+
+티스토리 에디터(TinyMCE)는 글을 저장하거나 불러올 때, 문단 안의 이미지를 문단 밖으로 빼서 따로 감쌉니다. 에디터 화면에서는 같은 줄이어도, 발행하거나 수정 화면을 열면 난독화 이미지 앞뒤로 줄이 갈라집니다. `engine/guards/tinymce-guard.js`가 이것을 막습니다.
+
+### 6.1 파일 넣기
+
+`engine/guards/tinymce-guard.js` 하나만 가져가면 됩니다. 다른 파일에 기대지 않고 혼자 동작합니다. 확장 안의 위치는 바꿔도 되고, 그때는 아래 manifest의 경로를 맞춥니다.
+
+### 6.2 manifest.json에 넣기
+
+`content_scripts`에 다음 항목을 넣습니다. **`run_at`과 `world`를 꼭 이대로** 둡니다.
+
+```json
+{
+  "matches": ["https://*.tistory.com/manage/*"],
+  "js": ["engine/guards/tinymce-guard.js"],
+  "run_at": "document_start",
+  "world": "MAIN"
+}
+```
+
+- `"world": "MAIN"`: 페이지의 `window.tinymce`에 접근하려면 페이지 문맥에서 돌아야 합니다. Chrome 111 이상이 필요합니다.
+- `"run_at": "document_start"`: 수정 화면은 에디터가 만들어지자마자 저장된 글을 불러옵니다. 페이지가 열리는 순간부터 돌아야 그 전에 연결됩니다.
+
+### 6.3 지켜야 할 조건
+
+- **작성창에 넣는 난독화 이미지는 `alt="가려진 정보"`여야 합니다.** 이 파일은 alt로 우리 이미지를 찾습니다(2.5의 태그와 같음).
+- 이미지 `src`는 `data:image/png…` 또는 `https` 주소여야 합니다. 그 밖의 주소는 지키지 않습니다.
+- **설계서대로 만든 기존 저장 보정 코드는 빼 주세요.** 둘이 같이 돌면 같은 이미지를 두 번 처리합니다.
+
+### 6.4 설계서와 다른 점
+
+설계서 3.1.3, 3.1.4의 저장 보정은 수정 화면에서 줄이 갈라지던 예전 방식입니다. 이 파일은 다음 세 가지가 다릅니다.
+
+| 항목 | 설계서 | 이 파일 | 이유 |
+| --- | --- | --- | --- |
+| 연결 시점 | `findEditors()`가 1초마다 최대 60초 동안 에디터를 찾음 | `window.tinymce`가 만들어지는 순간을 잡아(`Object.defineProperty`) `tinymce.on('AddEditor')`로 에디터가 만들어질 때 바로 연결. 늦게 만들어지는 에디터를 위해 처음 20초는 50ms마다, 그 뒤 40초는 1초마다 다시 확인 | 수정 화면은 에디터가 만들어지자마자 글을 불러와서, 1초마다 찾으면 불러오기(BeforeSetContent)를 놓침 |
+| 저장할 때 이미지로 되돌리는 단계 | PostProcess (맨 뒤) | `getContent`의 마지막 단계인 GetContent (맨 뒤). `getContent` 밖에서 직렬화할 때만 PostProcess | PostProcess 뒤에도 티스토리 처리가 이미지를 문단 밖으로 뺄 수 있음 |
+| 처리 순서를 다시 거는 시점 | "저장·불러오기 직전마다" (신호는 정하지 않음) | BeforeGetContent, BeforeSetContent, 그리고 페이지의 `pointerdown`·`keydown` 때마다 우리 처리를 앞 단계는 맨 앞, 뒷 단계는 맨 뒤로 다시 걺 | 티스토리 처리가 우리 처리 뒤에 돌면 이미지를 다시 빼냄 |
+
+그 밖에 저장 요청(fetch, XMLHttpRequest)을 보내기 직전에, 그림만 든 문단으로 갈라진 우리 이미지가 있으면 에디터 화면에서의 위치대로 합쳐 보냅니다(설계서 `guardSaveRequest`와 같음).
+
+### 6.5 확인하기
+
+1. 티스토리 글쓰기 화면을 열고 개발자 도구 콘솔에 `document.documentElement.dataset`을 입력합니다.
+   - `pgHook`이 `ok:에디터 수:버전`이면 연결된 것입니다. `no-tinymce`나 `no-editor`면 연결되지 않은 것입니다.
+   - `pgHookTiming`이 `early`여야 합니다. `late`면 늦게 연결된 것이니 6.2의 `run_at`을 확인합니다.
+2. 난독화 이미지를 넣은 뒤 콘솔에서 `document.dispatchEvent(new CustomEvent('pg:check'))`를 실행하고 `document.documentElement.dataset.pgSaveCheck`를 봅니다. `2/2`처럼 앞뒤 숫자가 같으면, 지금 저장해도 모든 이미지가 문장 안에 남습니다.
+3. 발행한 뒤 글 보기에서 이미지가 같은 줄에 있는지 봅니다.
+4. 그 글을 **수정 화면**으로 엽니다. `pgLoad`가 `2/2`처럼 앞뒤 숫자가 같고, 이미지가 문장 안에 그대로 있어야 합니다.
+5. 수정 화면에서 아무 글자나 고치고 다시 발행한 뒤, 줄이 갈라지지 않았는지 봅니다.
+
+저장할 때마다 단계별로 문장 안에 남은 이미지 수(개수만, 원문 없음)가 이 블로그의 `localStorage['pg-save-trace']`에 최근 8개까지 남습니다. 줄이 갈라졌을 때 어느 단계에서 갈라졌는지 볼 수 있습니다.
