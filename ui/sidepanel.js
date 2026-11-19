@@ -1,27 +1,24 @@
 // 사이드 패널 (UI): 화면만 맡는다. 기능은 엔진 입구(PGApi, engine/api.js)로만 부른다.
-// FR-05 결과 표시, FR-06 선택, FR-08 미리보기와 복사 버튼, FR-09 결과 표시
+// FR-05 결과 표시, FR-06 선택(본문 하이라이트), FR-08 미리보기와 넣기 버튼, FR-09 결과 표시
 const api = globalThis.PGApi;
 
 const TYPE = { name: '이름', phone: '연락처', email: '이메일' };
 const REASON = {
-  not_found: '붙여넣은 이미지를 찾지 못했습니다',
-  layout_refused: '이 위치는 같은 줄 배치를 할 수 없습니다',
   reverted: '에디터가 변경을 되돌렸습니다',
-};
-const COPY_NOTE = {
-  ok: { text: '이미지가 복사되었습니다. 개인 정보를 지우고 Ctrl+V하세요.' },
-  clipboard_failed: { text: '클립보드에 저장을 실패했습니다', bad: true },
-  pending_failed: { text: '복사는 했지만 이 탭에서는 정렬할 수 없습니다. 다시 탐지해 주세요.', bad: true },
+  changed: '탐지한 뒤 이 단어가 바뀌었습니다. 다시 탐지해 주세요',
 };
 const $ = (id) => document.getElementById(id);
 
-let insertMode = 'embed'; // 에디터에 넣는 방식: embed(이미지 내장) | upload(업로드 후 교체)
 let items = [];
 let ready = false;
 let busy = false;
 const selected = new Set();
+const placed = new Set(); // 본문에 넣은 항목 (다시 넣지 않는다)
 const views = new Map(); // itemId → 미리보기 정보 (엔진이 onResult로 준 것)
-const notes = new Map(); // itemId → 복사·정렬 상태 문구
+const notes = new Map(); // itemId → 넣기 결과 문구
+
+// 고른 항목을 본문 하이라이트에 알린다 (고른 단어는 진하게)
+const syncSelection = () => api.select([...selected]);
 
 // ---- 엔진이 알려 주는 것
 api.onStatus((s) => {
@@ -31,6 +28,7 @@ api.onStatus((s) => {
   else $('status').textContent = '렌더링 워커 준비 중…';
   $('status').className = s.worker === 'failed' ? 'note bad' : 'note';
   draw();
+  convertAll(); // 워커보다 탐지가 먼저 끝났을 때
 });
 
 api.onState((s) => {
@@ -42,6 +40,7 @@ api.onState((s) => {
   if (s.status === 'reset') {
     items = [];
     selected.clear();
+    placed.clear();
     views.clear();
     notes.clear();
     $('notice').textContent = '이 탭의 페이지가 새로 열렸습니다(새로고침, 수정 화면으로 이동 등). [탐지하기]를 다시 눌러 주세요.';
@@ -58,8 +57,8 @@ api.onState((s) => {
     } else {
       // 이 탭에 콘텐츠 스크립트가 없는 경우
       $('notice').textContent =
-        '이 탭에는 확장이 들어가 있지 않습니다. 확장을 새로고침(↻)하고 이 탭도 새로고침한 뒤 다시 눌러 보세요. 그래도 같으면 이 탭의 주소(갤러리 이름과 글 번호는 가려도 됩니다)를 알려 주세요. ' +
-        '지원하는 곳은 데모 페이지, 티스토리 글쓰기, 디시인사이드 글쓰기·수정 화면입니다. 파일로 연 데모 페이지라면 확장 세부정보에서 "파일 URL에 대한 액세스 허용"을 켜야 합니다.';
+        '이 탭에는 확장이 들어가 있지 않습니다. 확장을 새로고침(↻)하고 이 탭도 새로고침한 뒤 다시 눌러 보세요. 그래도 같으면 이 탭의 주소를 알려 주세요. ' +
+        '지원하는 곳은 티스토리 글쓰기·수정 화면입니다.';
     }
     return;
   }
@@ -69,20 +68,18 @@ api.onState((s) => {
   }
   items = s.items;
   selected.clear();
+  placed.clear();
   views.clear();
   notes.clear();
-  $('mode').hidden = s.capabilities.insertModes.length < 2;
-  if (s.capabilities.defaultMode) {
-    insertMode = s.capabilities.defaultMode; // 사이트마다 처음 골라 두는 방식 (티스토리: 이미지 내장, 디시: 업로드 후 교체)
-    document.querySelectorAll('input[name="mode"]').forEach((i) => {
-      i.checked = i.value === insertMode;
-    });
-  }
-  let notice = items.length ? `${s.site.label}에서 ${items.length}개를 찾았습니다.` : `${s.site.label}에서 탐지된 항목이 없습니다.`;
-  if (s.capabilities.saveGuard) notice += ` ${hookText(s.hook)}`;
+  syncSelection(); // 패널을 다시 열었을 때 남아 있던 진한 하이라이트를 지운다
+  let notice = items.length
+    ? `${s.site.label}에서 ${items.length}개를 찾아 본문에 칠해 두었습니다(고른 단어는 진하게).`
+    : `${s.site.label}에서 탐지된 항목이 없습니다.`;
+  if (s.hook) notice += ` ${hookText(s.hook)}`;
   if (s.warning) notice += ` ${s.warning}`;
   $('notice').textContent = notice;
   draw();
+  convertAll();
 });
 
 api.onResult((r) => {
@@ -90,74 +87,73 @@ api.onResult((r) => {
   draw();
 });
 
-// FR-09 보정 결과
-api.onFixResult((m) => {
-  const v = views.get(m.itemId);
-  if (v && m.uploadedUrl) v.uploadedUrl = m.uploadedUrl;
+// FR-09 넣기 결과
+function noteInsert(m) {
+  if (m.ok) placed.add(m.itemId);
   let text = m.ok
-    ? `같은 줄로 정렬했습니다. 옆 글자와 위/아래 차이 ${m.dTop ?? '-'}px / ${m.dBottom ?? '-'}px`
-    : `정렬하지 못했습니다: ${REASON[m.reason] || m.reason}`;
-  if (m.printMatch !== undefined) text += m.printMatch ? ' · 알파 지문 일치' : ' · 알파 지문 불일치(크기로 판정)';
+    ? `본문에 넣었습니다. 옆 글자와 위/아래 차이 ${m.dTop ?? '-'}px / ${m.dBottom ?? '-'}px`
+    : `넣지 못했습니다: ${REASON[m.reason] || m.reason}`;
   if (m.ms !== undefined) text += ` · ${m.ms}ms`;
-  if (m.residual) text += ' · 이미지 앞뒤에 원래 글자가 남아 있습니다. 지워 주세요.';
-  let detail = m.structure ? `구조: ${m.structure} · 이미지 주소: ${m.src}` : '';
-  if (m.attrs) detail += ` · 이미지 속성: ${m.attrs}`;
+  let detail = m.structure ? `구조: ${m.structure}` : '';
   if (m.saveCheck !== undefined) detail += ` · 저장될 HTML에서 같은 줄: ${m.saveCheck}`;
-  notes.set(m.itemId, { text, detail, bad: !m.ok || m.residual });
-  draw();
-});
+  notes.set(m.itemId, { text, detail, bad: !m.ok });
+}
 
 // ---- 사용자 조작
 $('analyze').onclick = () => api.analyze();
 
-document.querySelectorAll('input[name="mode"]').forEach((i) => {
-  i.onchange = () => {
-    insertMode = i.value;
-  };
-});
-
 $('all').onclick = () => {
   items.forEach((i) => selected.add(i.itemId));
+  syncSelection();
   draw();
 };
 
 $('none').onclick = () => {
   selected.clear();
+  syncSelection();
   draw();
 };
 
-// 선택했지만 아직 변환되지 않은 항목만 그린다. 실패한 항목은 선택이 남아 있어 다시 누르면 재시도된다
-$('convert').onclick = async () => {
-  const todo = items.filter((i) => selected.has(i.itemId) && !(views.get(i.itemId) || {}).ok).map((i) => i.itemId);
-  if (!todo.length) return;
+// 탐지하면 모든 항목을 먼저 변환해 미리보기를 띄운다. 사용자는 미리보기를 보고 넣을 항목을 고른다.
+// 변환에 실패한 항목은 여기서 다시 하지 않는다 (고르고 버튼을 누르면 다시 변환한다)
+async function convertAll() {
+  const batch = items;
+  const todo = items.filter((i) => !views.has(i.itemId)).map((i) => i.itemId);
+  if (!ready || busy || !todo.length) return;
   busy = true;
-  $('notice').textContent = '본문 수정 시 하이라이트 위치가 깨질 수 있습니다.';
   draw();
   const res = await api.convert(todo);
-  if (!res.ok) $('notice').textContent = '데모 페이지와 연결이 끊겼습니다. 다시 탐지해 주세요.';
   busy = false;
   draw();
+  if (!res.ok) $('notice').textContent = '페이지와 연결이 끊겼습니다. 다시 탐지해 주세요.';
+  else if (items !== batch) convertAll(); // 변환하는 사이 다시 탐지했으면 새 목록을 변환한다
+}
+
+// 고른 항목 중 아직 본문에 넣지 않은 것
+function pendingIds() {
+  return items.filter((i) => selected.has(i.itemId) && !placed.has(i.itemId)).map((i) => i.itemId);
+}
+
+// 고른 항목을 본문의 단어 자리에 넣는다. 변환에 실패한 항목은 여기서 다시 변환한다.
+// 실패한 항목은 선택이 남아 있어 다시 누르면 재시도된다
+$('insert').onclick = async () => {
+  const todo = pendingIds();
+  if (!todo.length) return;
+  busy = true;
+  $('notice').textContent = '본문에 넣는 중…';
+  draw();
+  let res = await api.convert(todo);
+  if (res.ok) res = await api.insert(todo);
+  if (res.ok) {
+    res.results.forEach(noteInsert);
+    $('notice').textContent = `${todo.length}건 중 ${res.results.filter((r) => r.ok).length}건을 본문에 넣었습니다.`;
+  } else {
+    $('notice').textContent = '페이지와 연결이 끊겼습니다. 다시 탐지해 주세요.';
+  }
+  busy = false;
+  draw();
+  convertAll(); // 넣는 사이 다시 탐지했으면 새 목록을 변환한다
 };
-
-async function copy(item) {
-  const res = await api.copy(item.itemId, { mode: insertMode });
-  notes.set(item.itemId, COPY_NOTE[res.ok ? 'ok' : res.reason] || { text: `복사하지 못했습니다 (${res.reason})`, bad: true });
-  draw();
-}
-
-// HTML 모드 시험용
-async function copyHtml(item, uploaded) {
-  const res = await api.dev.copyHtml(item.itemId, uploaded);
-  notes.set(
-    item.itemId,
-    res.ok
-      ? {
-          text: `HTML을 복사했습니다(${uploaded ? '업로드 주소' : '이미지 내장'}). 에디터의 HTML 모드에서 원문을 지우고 그 자리에 붙여넣은 뒤, HTML 모드에서 바로 발행해 보세요.`,
-        }
-      : { text: '클립보드에 저장을 실패했습니다', bad: true }
-  );
-  draw();
-}
 
 // 저장 보정 모듈의 연결 상태 (엔진이 { ok, editors, version } 또는 { ok: false, reason }으로 준다)
 function hookText(h) {
@@ -198,6 +194,7 @@ function draw() {
       cb.onchange = () => {
         if (cb.checked) selected.add(item.itemId);
         else selected.delete(item.itemId);
+        syncSelection();
         draw();
       };
       const box = el('div', 'item', el('label', '', cb, ` ${item.text} `, el('span', 'type', TYPE[item.type])));
@@ -208,18 +205,8 @@ function draw() {
         img.alt = '난독화 이미지 미리보기';
         img.style.width = `${r.displayWidth}px`;
         img.style.height = `${r.displayHeight}px`;
-        const btn = el('button', '', '이미지 복사');
-        btn.onclick = () => copy(item);
-        const html = el('button', '', 'HTML 복사');
-        html.onclick = () => copyHtml(item, false);
-        const buttons = el('div', '', btn, ' ', html);
-        if (r.uploadedUrl) {
-          const up = el('button', '', 'HTML 복사 (업로드 주소)');
-          up.onclick = () => copyHtml(item, true);
-          buttons.append(' ', up);
-        }
         const info = `폰트: ${r.fonts.join(', ')}${r.warnings.length ? ' · 줄보다 넓어 같은 줄 정렬이 안 될 수 있습니다' : ''}`;
-        box.append(el('div', 'preview', img), el('div', 'note', info), buttons);
+        box.append(el('div', 'preview', img), el('div', 'note', info));
       } else if (r) {
         box.append(el('div', 'note bad', `변환에 실패했습니다. 다시 시도해주세요. (${r.error})`));
       }
@@ -229,9 +216,9 @@ function draw() {
       return box;
     })
   );
-  const n = selected.size;
-  $('convert').disabled = busy || !ready || n === 0;
-  $('convert').textContent = busy ? '변환 중…' : `선택 항목 변환하기${n ? ` (${n}건)` : ''}`;
+  const n = pendingIds().length;
+  $('insert').disabled = busy || !ready || n === 0;
+  $('insert').textContent = busy ? '처리 중…' : `선택 항목 넣기${n ? ` (${n}건)` : ''}`;
 }
 
 draw();

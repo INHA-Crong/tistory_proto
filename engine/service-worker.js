@@ -45,9 +45,9 @@ async function loadState(tabId) {
 const saveState = (tabId, s) => chrome.storage.session.set({ [keyOf(tabId)]: s });
 const clearState = (tabId) => chrome.storage.session.remove(keyOf(tabId));
 
-// 엔진 입구(UI 쪽)에 보내는 모양: 위치·해시·문장 같은 엔진 안의 값은 빼고 항목은 ID·유형·문자열만
+// 엔진 입구(UI 쪽)에 보내는 모양: 위치·해시 같은 엔진 안의 값은 빼고 항목은 ID·유형·문자열만
 function publicState(s) {
-  const { hash, sentences, ...rest } = s;
+  const { hash, ...rest } = s;
   return { ...rest, items: (s.items || []).map(({ itemId, type, text }) => ({ itemId, type, text })) };
 }
 
@@ -63,14 +63,14 @@ async function analyzeTab(tabId) {
   // 1. 수집 (공통 코어)
   const page = tabId == null ? null : await sendTab(tabId, { type: 'COLLECT' });
   if (!page || page.error) return { tabId, status: 'unsupported', reason: (page && page.error) || 'no_page', diag: page && page.diag };
-  const base = { tabId, site: page.site, inFrame: page.inFrame, hook: page.hook, capabilities: page.capabilities };
+  const base = { tabId, site: page.site, hook: page.hook };
 
   // 2. 탐지: 직전과 같은 본문이면 서버에 다시 묻지 않는다
   const hash = await sha256(`${page.site.name}\n${page.text}`);
   const prev = await loadState(tabId);
   let result;
   if (prev && prev.status === 'done' && prev.hash === hash) {
-    result = { items: prev.items, sentences: prev.sentences, partial: prev.partial, warning: prev.warning };
+    result = { items: prev.items, warning: prev.warning };
   } else {
     try {
       result = await withTimeout(detect(page.text, page.site.name), SERVER_TIMEOUT_MS);
@@ -82,9 +82,9 @@ async function analyzeTab(tabId) {
   // 3. 위치는 브라우저 문자열 기준이어야 한다. 위치와 문자열이 어긋난 항목은 버린다
   const items = (result.items || [])
     .filter((it) => page.text.slice(it.start, it.end) === it.text)
-    .map((it, i) => ({ itemId: `it-${i}`, type: it.type, text: it.text, start: it.start, end: it.end, method: it.method }));
+    .map((it, i) => ({ itemId: `it-${i}`, type: it.type, text: it.text, start: it.start, end: it.end }));
 
-  // 4. 결과를 공통 코어에 알려 준다 (측정·보정에 항목 위치가 필요하다)
+  // 4. 결과를 공통 코어에 알려 준다 (하이라이트·측정·넣기에 항목 위치가 필요하다)
   const accepted = await sendTab(tabId, { type: 'SET_RESULT', snapshotId: page.snapshotId, items });
   if (!accepted) return { ...base, status: 'failed', reason: 'disconnected' };
 
@@ -94,8 +94,6 @@ async function analyzeTab(tabId) {
     status: 'done',
     hash,
     items,
-    sentences: result.sentences || [],
-    partial: !!result.partial,
     warning: result.warning || null,
   };
   await saveState(tabId, state);
@@ -120,14 +118,14 @@ chrome.runtime.onMessage.addListener((m, _sender, reply) => {
     loadState(m.tabId).then((s) => reply(s ? publicState(s) : null));
     return true;
   }
-  return undefined; // FIX_RESULT 같은 다른 메시지는 엔진 입구가 받는다
+  return undefined; // 다른 메시지에는 답하지 않는다
 });
 
 // 탭을 닫거나 새로고침·이동하면 그 탭의 결과를 지운다 (공통 코어의 위치 지도도 함께 사라지기 때문)
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearState(tabId);
 });
-// 패널에도 알려, 이전 페이지의 목록으로 복사·붙여넣기를 하지 않게 한다 (예: 글 보기에서 수정 화면으로 이동)
+// 패널에도 알려, 이전 페이지의 목록으로 넣지 않게 한다 (예: 글 보기에서 수정 화면으로 이동)
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.status !== 'loading') return;
   clearState(tabId);

@@ -1,11 +1,10 @@
 {
   "manifest_version": 3,
   "name": "개인정보 난독화 프로토타입",
-  "version": "0.6.5",
-  "description": "UI–엔진–난독화 구조 프로토타입: 가짜 탐지, 선택, 이미지 변환, 복사, 인라인 보정 (데모 페이지, 티스토리, 디시인사이드 진단용)",
+  "version": "0.7.0",
+  "description": "UI–엔진–난독화 구조 프로토타입: 가짜 탐지, 하이라이트, 선택, 이미지 변환, 본문에 바로 넣기 (티스토리)",
   "permissions": [
     "sidePanel",
-    "clipboardWrite",
     "storage"
   ],
   "background": {
@@ -20,19 +19,11 @@
   "content_scripts": [
     {
       "matches": [
-        "file:///*demo.html",
-        "http://localhost/*",
-        "http://127.0.0.1/*",
-        "https://*.tistory.com/manage/*",
-        "https://gall.dcinside.com/board/write*",
-        "https://gall.dcinside.com/board/modify*",
-        "https://gall.dcinside.com/mgallery/board/write*",
-        "https://gall.dcinside.com/mgallery/board/modify*",
-        "https://gall.dcinside.com/mini/board/write*",
-        "https://gall.dcinside.com/mini/board/modify*"
+        "https://*.tistory.com/manage/*"
       ],
       "js": [
         "engine/content/platforms.js",
+        "engine/content/word-replace.js",
         "engine/content/core.js"
       ]
     },

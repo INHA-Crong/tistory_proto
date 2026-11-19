@@ -1,12 +1,10 @@
 // 엔진 입구 (엔진): UI(사이드 패널)가 부르는 유일한 입구. 패널 페이지에서 돈다. (v0.5에서는 sidepanel.js 안에 섞여 있었다)
 //  분석: 서비스 워커에 요청하고 결과를 UI에 알린다
+//  선택 표시: 고른 항목을 공통 코어에 알려 본문 하이라이트를 진하게 한다
 //  변환: 공통 코어에서 글꼴 측정값을 받아 난독화(렌더링 워커)를 부른다 (FR-07)
-//  복사: 클립보드에 쓰고 공통 코어에 붙여넣기 대기를 등록한다 (FR-08)
-//  보정 결과: 공통 코어가 보낸 FIX_RESULT를 UI에 알린다 (FR-09)
-// 패널 페이지에 두는 이유: PNG 클립보드 쓰기는 사용자 클릭 직후 포커스가 있는 문서에서 해야 하고,
-// 렌더링 워커(Web Worker)도 여기서 바로 만들 수 있다.
+//  넣기: 변환한 그림을 공통 코어에 보내 본문의 그 단어 자리에 바로 넣고, 결과를 돌려준다 (FR-09)
+// 패널 페이지에 두는 이유: 렌더링 워커(Web Worker)는 확장 페이지에서만 만들 수 있다 (서비스 워커, 콘텐츠 스크립트는 안 됨).
 (() => {
-  const MARK_TEXT = '[가려진 정보]'; // core.js의 MARK_TEXT와 같아야 한다. 글자만 받는 곳에 붙이면 이것이 들어간다
   const WORKER_URL = '../obfuscation/render-worker.js';
   const RENDER_TIMEOUT_MS = 10000;
 
@@ -17,7 +15,7 @@
   let workerState = { worker: 'starting' };
   let seq = 0;
   const waiters = new Map();
-  const listeners = { state: new Set(), result: new Set(), fixResult: new Set(), status: new Set() };
+  const listeners = { state: new Set(), result: new Set(), status: new Set() };
   const emit = (name, value) => listeners[name].forEach((cb) => cb(value));
 
   // ---- 난독화 (렌더링 워커)
@@ -73,17 +71,7 @@
       displayHeight: r.displayHeight,
       fonts: r.fonts,
       warnings: r.warnings,
-      uploadedUrl: r.uploadedUrl || '',
     };
-  }
-
-  // 확장이 에디터에 만드는 것과 같은 인라인 img 태그 (원문은 들어가지 않는다)
-  function imgTag(r, src, nonce) {
-    return (
-      `<img src="${src}" width="${Math.round(r.displayWidth)}" height="${Math.round(r.displayHeight)}" alt="가려진 정보"` +
-      (nonce ? ` data-pg="${nonce}"` : '') +
-      ` style="display: inline !important; vertical-align: ${-r.baselineDepth}px !important; width: ${r.displayWidth}px; height: ${r.displayHeight}px; margin: 0; padding: 0; border: 0;">`
-    );
   }
 
   // ---- 서비스 워커와 탭
@@ -129,14 +117,27 @@
       return s;
     },
 
+    // 선택 표시: 고른 항목은 진하게, 나머지 탐지 항목은 옅게 본문에 칠한다
+    async select(itemIds) {
+      if (tabId == null) return { ok: false, reason: 'no_tab' };
+      try {
+        await chrome.tabs.sendMessage(tabId, { type: 'HIGHLIGHT', selected: itemIds });
+      } catch {
+        return { ok: false, reason: 'disconnected' };
+      }
+      return { ok: true };
+    },
+
     // 변환 (FR-07): 이미 성공한 항목은 다시 그리지 않는다. 항목마다 끝나는 대로 onResult
     async convert(itemIds) {
+      const batch = items;
       const todo = items.filter((i) => itemIds.includes(i.itemId) && !(results.get(i.itemId) || {}).ok);
       if (!todo.length) return { ok: true };
       try {
         const styles = await chrome.tabs.sendMessage(tabId, { type: 'STYLE', itemIds: todo.map((i) => i.itemId) });
         for (const item of todo) {
           const r = await renderOne(item, styles[item.itemId]);
+          if (items !== batch) break; // 그 사이 다시 탐지했다. 항목 ID가 겹치므로 이전 목록의 결과는 버린다
           if (r.ok) {
             r.url = URL.createObjectURL(r.png);
             r.dataUrl = await toDataUrl(r.png);
@@ -150,66 +151,31 @@
       return { ok: true };
     },
 
-    // 복사 (FR-08). 사용자 클릭에서 바로 불러야 한다 (클립보드 쓰기 전에 기다리는 일을 하지 않는다)
-    async copy(itemId, { mode } = {}) {
-      const r = results.get(itemId);
-      if (!r || !r.ok) return { ok: false, reason: 'not_converted' };
-      const nonce = Math.random().toString(36).slice(2, 10); // 이번 복사를 알아보는 일회용 표시
-      try {
-        await navigator.clipboard.write([
-          new ClipboardItem({
-            'image/png': r.png,
-            'text/html': new Blob([imgTag(r, r.dataUrl, nonce)], { type: 'text/html' }),
-            'text/plain': new Blob([MARK_TEXT], { type: 'text/plain' }),
-          }),
-        ]);
-      } catch {
-        return { ok: false, reason: 'clipboard_failed' };
-      }
-      try {
-        await chrome.tabs.sendMessage(tabId, {
-          type: 'PENDING_SET',
-          pending: {
-            itemId,
-            width: r.width,
-            height: r.height,
-            alphaPrint: r.alphaPrint,
-            displayWidth: r.displayWidth,
-            displayHeight: r.displayHeight,
-            baselineDepth: r.baselineDepth,
-            dataUrl: r.dataUrl,
-            nonce,
-            mode,
-          },
+    // 넣기 (FR-09): 변환에 성공한 항목의 그림을 본문의 그 단어 자리에 바로 넣는다. results에 항목마다 결과
+    async insert(itemIds) {
+      const list = itemIds
+        .filter((id) => (results.get(id) || {}).ok)
+        .map((itemId) => {
+          const r = results.get(itemId);
+          return { itemId, dataUrl: r.dataUrl, displayWidth: r.displayWidth, displayHeight: r.displayHeight, baselineDepth: r.baselineDepth };
         });
+      if (!list.length) return { ok: true, results: [] };
+      let out;
+      try {
+        out = await chrome.tabs.sendMessage(tabId, { type: 'INSERT', items: list });
       } catch {
-        return { ok: false, reason: 'pending_failed' };
+        return { ok: false, reason: 'disconnected' };
       }
-      return { ok: true };
+      if (!Array.isArray(out)) return { ok: false, reason: 'disconnected' }; // 콘텐츠 스크립트가 답하지 못함
+      return { ok: true, results: out };
     },
 
     onState: (cb) => listeners.state.add(cb),
     onResult: (cb) => listeners.result.add(cb),
-    onFixResult: (cb) => listeners.fixResult.add(cb),
     // 렌더링 워커 상태. 등록하자마자 지금 상태로 한 번 부른다
     onStatus: (cb) => {
       listeners.status.add(cb);
       cb(workerState);
-    },
-
-    dev: {
-      // HTML 모드 시험용: 확장이 만드는 인라인 <img> 태그를 글자로 복사한다.
-      // uploaded가 참이면 플랫폼이 올린 이미지 주소를, 아니면 PNG를 태그 안에 넣은(data URI) 주소를 쓴다
-      async copyHtml(itemId, uploaded) {
-        const r = results.get(itemId);
-        if (!r || !r.ok) return { ok: false, reason: 'not_converted' };
-        try {
-          await navigator.clipboard.writeText(imgTag(r, uploaded ? r.uploadedUrl : r.dataUrl));
-        } catch {
-          return { ok: false, reason: 'clipboard_failed' };
-        }
-        return { ok: true };
-      },
     },
   };
 
@@ -219,14 +185,6 @@
     items = [];
     results.clear();
     emit('state', { tabId, status: 'reset' });
-  });
-
-  // 보정 결과 (FR-09): 분석한 탭의 공통 코어가 보낸 것만 받는다
-  chrome.runtime.onMessage.addListener((m, sender) => {
-    if (m.type !== 'FIX_RESULT' || !sender.tab || sender.tab.id !== tabId) return;
-    const r = results.get(m.itemId);
-    if (m.url && r) r.uploadedUrl = m.url; // 플랫폼이 올린 이미지 주소 (HTML 모드 시험용)
-    emit('fixResult', { ...m, uploadedUrl: r ? r.uploadedUrl || '' : '' });
   });
 
   globalThis.PGApi = api;
