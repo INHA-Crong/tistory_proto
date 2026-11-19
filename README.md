@@ -1,9 +1,10 @@
 # 난독화 모듈 장착 안내
 
-개인정보 문자열을 받아, 사람은 읽을 수 있지만 OCR은 읽기 어려운 **투명 PNG**로 바꾸는 렌더링 워커입니다. 이 문서는 기존 확장 프로그램에 두 가지를 붙이는 방법을 설명합니다.
+개인정보 문자열을 받아, 사람은 읽을 수 있지만 OCR은 읽기 어려운 **투명 PNG**로 바꾸는 렌더링 워커입니다. 이 문서는 기존 확장 프로그램에 세 가지를 붙이는 방법을 설명합니다.
 
 - 난독화 모듈 `obfuscation/` (1~5장)
 - 저장 보정 `engine/guards/tinymce-guard.js` (6장): 티스토리에서 발행하거나 수정 화면을 열 때 난독화 이미지가 문장 밖으로 빠져 줄이 갈라지지 않게 지킵니다.
+- 하이라이트·자동 삽입 `engine/content/word-replace.js` (7장): 탐지한 단어만 본문에 칠하고, 사용자가 고른 단어를 그 자리에서 난독화 이미지로 바로 바꿉니다. 클립보드를 거치지 않습니다.
 
 ## 1. 들어 있는 것
 
@@ -124,6 +125,7 @@ if (r.ok) {
 
 - `vertical-align`을 `-baselineDepth`px로 줘야 그림 속 기준선이 본문 기준선과 맞습니다.
 - 크기는 `width`·`height` 속성만 쓰면 소수점이 잘리므로 스타일로도 줍니다.
+- 티스토리에서는 7장의 하이라이트·자동 삽입 모듈이 이 태그를 만들어 탐지한 단어 자리에 바로 넣습니다. 태그를 직접 만들 필요가 없습니다.
 
 ## 3. 메시지 형식
 
@@ -251,3 +253,169 @@ PY
 5. 수정 화면에서 아무 글자나 고치고 다시 발행한 뒤, 줄이 갈라지지 않았는지 봅니다.
 
 저장할 때마다 단계별로 문장 안에 남은 이미지 수(개수만, 원문 없음)가 이 블로그의 `localStorage['pg-save-trace']`에 최근 8개까지 남습니다. 줄이 갈라졌을 때 어느 단계에서 갈라졌는지 볼 수 있습니다.
+
+## 7. 하이라이트·자동 삽입 장착 (티스토리)
+
+탐지한 개인정보 **단어만** 본문에 칠하고(하이라이트), 사용자가 고른 단어를 **그 자리에서 바로** 난독화 이미지로 바꿉니다(자동 삽입). 설계서의 "클립보드에 복사 → 사용자가 붙여넣기 → 확장이 보정" 흐름(FR-08, FR-09)을 대신합니다.
+
+```
+탐지 결과(위치) → Range(본문의 정확한 글자 자리) ─┬→ highlight(): 그 자리를 칠함 (DOM은 그대로)
+                                              └→ insert(): 그 자리 글자를 지우고 인라인 <img>를 넣음
+```
+
+두 기능 모두 **Range**를 기준으로 합니다. Range는 브라우저가 관리하는 "이 글자부터 저 글자까지" 객체입니다. 본문이 바뀌면 브라우저가 위치를 함께 옮겨 주므로, 탐지한 뒤 사용자가 다른 곳을 고쳐도 단어 자리를 놓치지 않습니다.
+
+### 7.1 파일 넣기
+
+`engine/content/word-replace.js` 하나만 가져가면 됩니다. 다른 파일에 기대지 않고, DOM만 쓰며 `chrome.*` API를 쓰지 않습니다. 불러오면 전역 객체 `PGWordReplace`가 생깁니다.
+
+| 함수 | 하는 일 |
+| --- | --- |
+| `toRange(doc, segs, item)` | 탐지 결과의 위치(`start`, `end`)를 Range로 바꿉니다 (7.3) |
+| `highlight(doc, found, chosen)` | Range들을 칠합니다. `found`는 옅게, `chosen`은 진하게 (7.4) |
+| `insert(doc, editor, entries, opts)` | Range 자리를 난독화 이미지로 바꿉니다 (7.5) |
+| `ALT` | 넣는 이미지의 alt 값 `'가려진 정보'` |
+
+함께 필요한 것은 두 가지입니다.
+
+- **난독화 모듈**(1~5장): 넣을 이미지를 만듭니다.
+- **저장 보정**(6장): 없으면 발행할 때 이미지가 문장 밖으로 빠져 줄이 갈라집니다.
+
+### 7.2 manifest.json에 넣기
+
+이 파일을 쓰는 콘텐츠 스크립트보다 **앞에** 둡니다. 같은 `js` 목록 안에서는 적은 순서대로 실행됩니다.
+
+```json
+{
+  "matches": ["https://*.tistory.com/manage/*"],
+  "js": [
+    "engine/content/word-replace.js",
+    "(이 모듈을 쓰는 기존 콘텐츠 스크립트).js"
+  ]
+}
+```
+
+- 일반 콘텐츠 스크립트(격리 환경)에서 돕니다. `"world": "MAIN"`이 아닙니다.
+- 하이라이트는 Chrome 105 이상이 필요합니다(CSS Custom Highlight API). 더 낮으면 `highlight()`가 `false`를 돌려주고 칠하지 않습니다. 넣기는 그대로 동작합니다.
+
+### 7.3 단어 자리(Range) 만들기
+
+**탐지 결과를 받은 직후에 Range를 만들어 두고, 그 뒤로는 위치(숫자)가 아니라 Range를 씁니다.** 위치는 사용자가 글을 고치면 바로 틀리지만, Range는 따라 움직입니다.
+
+본문을 한 문자열로 펼 때 텍스트 노드마다 시작 위치를 기록해 두었다면(설계서의 위치 지도), `toRange`로 바꿉니다.
+
+```js
+// segs: [{ node: 텍스트 노드, start: 본문 문자열에서 이 노드가 시작하는 위치 }, …] (문서 순서)
+// item: { start, end, text }  — end는 포함하지 않는 위치. text는 탐지한 원문
+const range = PGWordReplace.toRange(doc, segs, item);
+// 그 자리 글자가 text와 다르면(본문을 수집한 뒤 사용자가 그 단어를 고침) null
+```
+
+`segs`를 만드는 예입니다(프로토타입 `engine/content/core.js`의 `flatten`). **탐지에 보낸 본문 문자열을 만든 바로 그 `segs`**를 써야 위치가 맞습니다.
+
+```js
+const BLOCK = 'p,div,li,h1,h2,h3,h4,figure,blockquote';
+function flatten(doc, editor) {
+  const segs = [];
+  let text = '';
+  let lastBlock = null;
+  const walker = doc.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const block = n.parentElement.closest(BLOCK);
+    if (lastBlock && block !== lastBlock) text += '\n'; // 문단이 바뀌면 줄바꿈 한 글자
+    lastBlock = block;
+    segs.push({ node: n, start: text.length });
+    text += n.data;
+  }
+  return { text, segs }; // text를 탐지 서버에 보내고, segs는 결과가 올 때까지 보관한다
+}
+```
+
+이미 다른 방법으로 Range를 만들고 있다면 `toRange`를 쓰지 않고 그 Range를 그대로 7.4, 7.5에 넘기면 됩니다.
+
+- `doc`: 에디터가 든 문서입니다. 티스토리 에디터는 iframe 안에 있으므로 `iframe.contentDocument`(또는 `editor.ownerDocument`)입니다.
+- `editor`: 편집 영역의 루트입니다. 티스토리는 그 iframe의 `body`입니다.
+
+### 7.4 하이라이트
+
+```js
+PGWordReplace.highlight(doc, found, chosen);
+// found:  옅게(노랑) 칠할 Range 배열 — 탐지만 된 단어
+// chosen: 진하게(주황) 칠할 Range 배열 — 사용자가 고른 단어
+```
+
+- 부를 때마다 전체가 바뀝니다. 사용자가 체크를 바꿀 때마다 두 배열을 다시 나눠 부르면 됩니다.
+- 지우려면 `highlight(doc, [], [])`를 부릅니다.
+- 이미지로 바꾼 단어의 Range는 배열에서 빼고 다시 부릅니다.
+- DOM을 바꾸지 않고 브라우저에 칠할 범위만 등록합니다. 마우스로 드래그한 선택 영역과 같은 원리라서 **저장되는 글에 흔적이 남지 않습니다**. 에디터 문서의 `<head>`에 `<style id="pg-highlight-style">` 하나만 넣습니다(TinyMCE는 `body`만 저장합니다).
+- Range가 따라 움직이므로, 탐지한 뒤 본문을 고쳐도 칠한 자리가 단어를 따라갑니다.
+
+### 7.5 자동 삽입
+
+```js
+const results = await PGWordReplace.insert(doc, editor, [
+  {
+    range,                            // 7.3의 Range
+    text: '홍길동',                    // 탐지한 원문 (그 자리 글자가 아직 같은지 확인용)
+    dataUrl,                          // 난독화 PNG의 data URL (2.5의 toDataUrl(r.png))
+    displayWidth: r.displayWidth,     // 난독화 결과(3.2) 그대로
+    displayHeight: r.displayHeight,
+    baselineDepth: r.baselineDepth,
+  },
+  // … 고른 단어 수만큼
+], { verifyMs: 1500 });
+```
+
+하는 일은 다음과 같습니다.
+
+1. 항목마다 Range 자리 글자가 `text`와 같은지 확인합니다. 다르면 넣지 않습니다(`changed`). 엉뚱한 곳에 넣지 않기 위해서입니다.
+2. 그 자리 글자를 지우고 인라인 `<img>`를 넣습니다. 크기, `vertical-align: -baselineDepth px`, `alt="가려진 정보"`를 `!important`로 붙입니다(2.5의 태그와 같은 스타일). **원문 글자는 문서에서 사라집니다.**
+3. 에디터에 `input` 이벤트를 보내 내용이 바뀐 것을 알립니다.
+4. `verifyMs`만큼 기다린 뒤, 이미지가 여전히 글자 있는 문단 안에 인라인으로 있는지 확인합니다.
+
+`results`는 넘긴 항목과 **같은 순서**의 배열입니다.
+
+| 필드 | 뜻 |
+| --- | --- |
+| `ok` | 문단 안에 인라인으로 들어갔으면 `true` |
+| `reason` | `''` 성공 · `'changed'` 그 자리 글자가 바뀌어 넣지 않음(다시 탐지 필요) · `'reverted'` 넣었지만 에디터가 문단 밖으로 빼거나 되돌림 |
+| `dTop`, `dBottom` | 이미지와 바로 옆 글자의 위·아래 끝 차이(px). 0에 가까우면 같은 줄에 맞음 (`changed`일 때는 없음) |
+| `structure` | 에디터 루트에서 이미지까지의 태그 경로 (예: `p > img`) |
+| `ms` | 걸린 시간 |
+
+- 난독화는 확장 페이지(사이드 패널, offscreen 등)에서 하고, `insert`는 콘텐츠 스크립트에서 부릅니다. 둘 사이에는 `chrome.tabs.sendMessage`로 **data URL 문자열과 크기 값**을 보냅니다. 원문은 보낼 필요가 없습니다. 콘텐츠 스크립트가 탐지 결과의 `text`를 이미 갖고 있습니다.
+- 넣은 뒤 저장해도 같은 줄에 남는지는 6.5의 `pg:check`로 확인할 수 있습니다.
+
+### 7.6 지켜야 할 조건
+
+- **저장 보정(6장)을 함께 넣어야 합니다.** 이 모듈은 에디터 화면에 넣기만 합니다. 발행할 때 문장 안에 지키는 것은 저장 보정입니다.
+- 이미지의 `alt`는 모듈이 `'가려진 정보'`로 붙입니다. 바꾸지 마세요. 저장 보정이 이 값으로 우리 이미지를 찾습니다(6.3).
+- `dataUrl`은 `data:image/png;base64,…` 형식이어야 합니다. 저장 보정은 `data:image/png`와 `https` 주소만 지킵니다.
+- 다시 탐지했다면 새로 만든 Range를 씁니다. 이전 탐지의 Range는 버립니다.
+- 확장이 DOM을 직접 바꾸므로, TinyMCE의 되돌리기(Ctrl+Z) 기록에 따로 남지 않을 수 있습니다. 확인하지 않았습니다.
+- 단어와 같은 텍스트 노드에서 **단어 바로 앞**에 글자를 입력하면, DOM 표준 규칙상 그 글자가 Range에 포함됩니다. 그러면 그 항목은 `changed`로 넣지 않습니다. 단어 바로 뒤에 입력하는 것은 영향이 없습니다.
+
+### 7.7 설계서와 다른 점
+
+| 항목 | 설계서 | 이 모듈 | 이유 |
+| --- | --- | --- | --- |
+| 하이라이트 단위 | 문장 (`highlight(snapshotId, sentences)`) | 탐지한 단어만 | 피드백 (2026-11-19, "해당 단어만 하이라이트") |
+| 하이라이트 방법 | CSS Custom Highlight API, 안 되면 오버레이(`drawOverlay`) | CSS Custom Highlight API만 | 오버레이 대체 방식은 넣지 않았습니다 |
+| 넣는 방법 | 클립보드 복사(FR-08) → 사용자가 Ctrl+V → 붙여넣기 감지와 보정(`onPaste`, `handleEmbed`, `handleUpload`, `align`, `verify`) | 단어 자리 Range에 인라인 `<img>`를 바로 넣음 | 피드백("클립보드가 아니라 체크한 단어의 이미지가 자동으로 삽입"). 지원 플랫폼을 티스토리로 한정해 확장이 직접 넣을 수 있음 |
+| 단어 위치 | 위치 지도와 숫자 위치 | 결과를 받을 때 Range로 바꿔 계속 씀 | 탐지 뒤 편집에도 자리를 유지 |
+| 넣는 방식 선택 | 이미지 내장(embed) / 업로드 후 교체(upload) | data URL로 바로 넣기만 | 업로드 후 교체는 사이트의 붙여넣기 업로드가 필요해 함께 뺐습니다 |
+
+프로토타입의 흐름은 **탐지 → 전체 자동 변환(미리보기) → 사용자가 체크 → [선택 항목 넣기]**입니다. 사용자가 미리보기를 보고 넣을 단어를 고릅니다. 참고 구현은 다음과 같습니다.
+
+- `engine/content/core.js`: `setResult`(Range 만들기), `highlight`, `insertAll`
+- `engine/api.js`: `insert`(콘텐츠 스크립트로 보내기)
+- `ui/sidepanel.js`: `convertAll`, `$('insert').onclick`(흐름)
+
+### 7.8 확인하기
+
+1. 탐지한 뒤 **단어만** 노랗게 칠해지는지 봅니다(문장 전체가 아님). 개발자 도구 Elements에서 본문 HTML에 태그가 더해지지 않았는지도 봅니다.
+2. 고른 단어를 `chosen`으로 넘겼을 때 주황으로 바뀌는지 봅니다.
+3. 탐지한 뒤 **앞 문단에 글자를 더 쓰고** 넣어 봅니다. 이미지가 정확히 그 단어 자리에 들어가야 합니다.
+4. `results`가 `ok: true`이고 `dTop`, `dBottom`이 0에 가까운지 봅니다. 6.5의 `pg:check` 결과는 앞뒤 숫자가 같아야 합니다.
+5. 발행한 뒤 글 보기에서 같은 줄인지, 수정 화면에서 이미지가 문장 안에 그대로 있는지 봅니다.
+6. 탐지한 뒤 **단어 자체를 고치고** 넣어 봅니다. 그 항목은 `changed`로 실패하고 본문은 바뀌지 않아야 합니다.
