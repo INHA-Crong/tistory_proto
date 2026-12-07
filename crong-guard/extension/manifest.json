@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "개인정보 보호 글쓰기 도우미",
+  "version": "0.7.0",
+  "description": "블로그 글의 개인정보를 게시 전에 찾아 난독화 이미지로 바꿔 줍니다.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr42xZz3POdKlkXVLH0oPM67HAaODQmW6f+twQ8Huh1qtnCTI7WOGwdKS5Kl2X0KuWUeO6aKpihTw/oBb7qjH1bwkXShm/nQGVco1mTHjD4BSvjIDSJ1EoLTN6K84FxqzKcxB+n0ZTAbMZQFOwQf8L03V6cYohtLxpXWj9GErg/TOEuWa3YFMIiJ1gkDGnme80FE41srImEWMKtWHt4As3NpOBkbwE9DYl0KTxRbU8Ww7+3nFhOlYwwYCfvF/xsBC6eZdywMa+v/AvjYx+Yrw/pijUr8dSJvh7T/to9M3utqdCUYzo9viB6l7i9qy1pQgkV/mRhwFz6nanxIYAb16ZQIDAQAB",
+  "minimum_chrome_version": "114",
+  "permissions": [
+    "sidePanel",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://fdghf2snhd.execute-api.ap-northeast-2.amazonaws.com/*"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "개인정보 보호"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.tistory.com/manage/*"
+      ],
+      "js": [
+        "content/dom-tools.js",
+        "content/word-replace.js",
+        "content/adapters/base.js",
+        "content/adapters/tistory.js",
+        "content/core.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://*.tistory.com/manage/*"
+      ],
+      "js": [
+        "save-guard/tinymce-guard.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ]
+}

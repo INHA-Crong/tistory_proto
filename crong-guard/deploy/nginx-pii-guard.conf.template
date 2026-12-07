@@ -1,0 +1,70 @@
+# nginx 설정 틀. setup.sh가 아래 map의 비밀 자리표시자를 실제 비밀 값으로 바꿔 /etc/nginx/conf.d/pii-guard.conf로 넣는다.
+# 구조: 확장 프로그램 --HTTPS--> API Gateway(또는 CloudFront) --HTTP(80)--> 이 nginx --> uvicorn(127.0.0.1:8000)
+#
+# API Gateway를 쓰면 80번이 전체 공개라서, 앞단이 붙이는 비밀 헤더(X-PG-Origin)가 맞지 않으면 403으로 돌려보낸다.
+# (CloudFront는 보안 그룹을 CloudFront 전용 목록으로 좁힐 수 있지만 같은 헤더 검사를 그대로 쓴다.)
+
+# 비밀 값이 48자라 map 해시 기본 크기(64)를 넘는다. 늘려 두지 않으면 nginx -t가 map_hash 오류로 실패한다.
+map_hash_bucket_size 128;
+
+map $http_x_pg_origin $pg_origin_ok {
+    default 0;
+    "__SECRET__" 1;
+}
+
+# IP 기준 요청 제한. 모든 사용자의 Origin이 같아서(확장 ID) Origin 기준으로는 나눌 수 없다 (설계서 3.2.8).
+# 분당 20회, 한꺼번에 최대 10회까지 허용 (글 하나를 검사하는 데 한 번 요청). 시험 후 조정한다.
+# 사용자 IP 키: API Gateway가 파라미터 매핑으로 넣는 X-PG-Client-IP가 있으면 그 값, 없으면(CloudFront 등) 아래 real_ip로 얻은 접속 주소.
+map $http_x_pg_client_ip $pg_client_key {
+    default $http_x_pg_client_ip;
+    ""      $binary_remote_addr;
+}
+limit_req_zone $pg_client_key zone=pg_analyze:10m rate=20r/m;
+
+server {
+    listen 80 default_server;
+    server_name _;
+    server_tokens off;
+
+    # 요청 기록은 남기지 않는다 (본문, 주소, IP 모두). 오류 기록만 남는다.
+    access_log off;
+
+    # 사용자 IP(CloudFront 경유): X-Forwarded-For의 맨 끝에 접속한 사용자의 IP가 붙는다. 앞쪽은 사용자가 보낸 값이라 믿지 않는다.
+    # real_ip_recursive off이면 맨 끝 주소를 쓴다. 앞단을 믿는 것은 비밀 헤더 검사가 보장한다.
+    set_real_ip_from 0.0.0.0/0;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive off;
+
+    # 본문 상한: 10,000자 한글은 약 30KB(JSON 포함). 넉넉히 64KB. 넘으면 413
+    client_max_body_size 64k;
+    client_body_timeout 10s;
+    client_header_timeout 10s;
+
+    if ($pg_origin_ok = 0) {
+        return 403;
+    }
+
+    location = /analyze {
+        limit_except POST { deny all; }
+        limit_req zone=pg_analyze burst=10 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_read_timeout 25s;   # API Gateway·CloudFront의 응답 제한(30초)보다 짧게
+        proxy_send_timeout 25s;
+    }
+
+    location = /health {
+        limit_except GET HEAD { deny all; }
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+
+    # 그 밖의 주소(/demo 등)는 밖에 내놓지 않는다
+    location / {
+        return 404;
+    }
+}

@@ -1,0 +1,21 @@
+[Unit]
+Description=PII Guard API (FastAPI + model)
+After=network.target
+
+[Service]
+User=pgapp
+Group=pgapp
+WorkingDirectory=/opt/pii-guard/mock-server
+EnvironmentFile=/etc/pii-guard.env
+# 모델을 한 번 불러 두고 쓰므로 워커는 1개 (메모리 약 1.5GB). 접속 기록(access log)은 남기지 않는다
+ExecStart=/opt/pii-guard/venv/bin/uvicorn server:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

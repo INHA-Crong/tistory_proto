@@ -1,0 +1,22 @@
+# 의존성, 가상환경, 캐시
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 모델 가중치(수백 MB, GitHub 100MB 제한 초과): 저장소에 올리지 않는다
+mock-server/model/
+*.safetensors
+
+# 비밀: 서버 접속 키, 환경 변수
+*.pem
+.env
+/etc/
+pii-guard.env
+
+# 편집기, 운영체제
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

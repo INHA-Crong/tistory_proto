@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>난독화 단계별 보기</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #fff; --ink: #1d2433; --muted: #6b7280; --line: #e3e6eb;
+    --accent: #4f46e5; --zone: #f1f2ff; --mark: #fff1bf; --mark-edge: #e0a800;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+         display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; }
+  #status { font-size: 13px; color: var(--muted); }
+  #status.ready { color: #0a7d32; } #status.failed { color: #c62828; }
+  form { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  form label { font-size: 13px; color: var(--muted); }
+  #text { font: inherit; font-size: 16px; padding: 6px 10px; width: 300px; border: 1px solid #cfd4dc; border-radius: 6px; }
+  button { font: inherit; font-size: 14px; padding: 6px 14px; border: 1px solid #cfd4dc; border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; padding: 16px 20px; min-height: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 0; display: flex; flex-direction: column; }
+  #stage { padding: 18px 22px; }
+  .step-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  #stepNo { font-size: 26px; color: var(--accent); line-height: 1; }
+  h2 { font-size: 22px; margin: 0; }
+  #stepFn { font: 13px Consolas, 'D2Coding', monospace; background: var(--zone); color: var(--accent); padding: 2px 8px; border-radius: 4px; }
+  #stepDesc { margin: 10px 0 16px; font-size: 16px; color: #374151; }
+  #view { flex: 1; min-height: 0; overflow: auto; }
+  .code-head { padding: 10px 14px; border-bottom: 1px solid var(--line); font: 13px Consolas, 'D2Coding', monospace; }
+  .code-head span { font-family: 'Malgun Gothic', sans-serif; color: var(--muted); margin-left: 6px; }
+  #src { margin: 0; flex: 1; overflow: auto; font: 12.5px/1.55 Consolas, 'D2Coding', monospace; padding: 8px 0; position: relative; }
+  .ln { display: flex; padding-right: 12px; border-left: 3px solid transparent; }
+  .ln .no { flex: none; width: 3.4em; text-align: right; padding-right: 12px; color: #b0b7c3; user-select: none; }
+  .ln .tx { white-space: pre; }
+  .ln.zone { background: var(--zone); }
+  .ln.mark { background: var(--mark); border-left-color: var(--mark-edge); }
+  .ln.mark .no { color: #8a6d00; }
+  .c-com { color: #8a94a6; } .c-str { color: #b45309; } .c-kw { color: #7c3aed; }
+  footer { display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: var(--panel); border-top: 1px solid var(--line); }
+  #dots { display: flex; gap: 6px; flex: 1; justify-content: center; flex-wrap: wrap; }
+  #dots button { padding: 4px 10px; font-size: 13px; color: var(--muted); }
+  #dots button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .hint { font-size: 12px; color: var(--muted); }
+
+  .board { display: block; border: 1px solid var(--line); background: #fff; }
+  .row { margin-bottom: 12px; }
+  .row-label { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .arrow { font-size: 13px; color: var(--accent); margin: 2px 0 10px; }
+  .controls { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; font-size: 14px; flex-wrap: wrap; }
+  .controls input[type=range] { width: 220px; }
+  .muted { color: var(--muted); }
+  .legend { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 10px; }
+  .sw { display: inline-block; width: 16px; height: 10px; vertical-align: -1px; margin-right: 6px; border-radius: 2px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 14px; margin-top: 14px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; }
+  .sentence { display: inline-block; white-space: nowrap; font-size: 16px; line-height: 28px; color: rgb(34, 34, 34); background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; }
+  .crawl { margin-top: 20px; font-size: 14px; color: var(--muted); }
+  .crawl code { display: block; margin-top: 4px; padding: 8px 12px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; font: 15px Consolas, 'D2Coding', monospace; color: var(--ink); white-space: pre-wrap; }
+  .crawl mark { background: #fee2e2; color: #b91c1c; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { min-width: 60px; border: 2px solid; border-radius: 8px; text-align: center; padding: 6px 6px 4px; background: #fff; font-size: 12px; }
+  .chip b { display: block; font-size: 28px; font-weight: 500; line-height: 1.25; color: var(--ink); }
+  .chip .z { color: #b0b7c3; }
+  .box { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 16px; font-size: 14px; }
+  .error { padding: 14px 16px; border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; border-radius: 8px; }
+  .ok { color: #0a7d32; } .bad { color: #c62828; }
+  .note { font-size: 13px; color: var(--muted); margin-top: 12px; }
+
+  @media (max-width: 900px) {
+    body { display: block; }
+    main { grid-template-columns: 1fr; }
+    #view { overflow: visible; }
+    #src { max-height: 60vh; }
+    form { margin-left: 0; }
+    #text { width: 220px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>난독화 단계별 보기</h1>
+  <span id="status">준비 중…</span>
+  <form id="form">
+    <label for="text">입력</label>
+    <input id="text" value="홍길동 010-1234-5678" autocomplete="off" spellcheck="false">
+    <button class="primary">그리기</button>
+  </form>
+</header>
+<main>
+  <section id="stage">
+    <div class="step-head"><span id="stepNo"></span><h2 id="stepTitle"></h2><code id="stepFn"></code></div>
+    <p id="stepDesc"></p>
+    <div id="view"></div>
+  </section>
+  <section id="code">
+    <div class="code-head">render-worker.js<span>실제 파일을 읽어 보여 줍니다</span></div>
+    <pre id="src"></pre>
+  </section>
+</main>
+<footer>
+  <button id="prev">◀ 이전</button>
+  <nav id="dots"></nav>
+  <span class="hint">← → 넘기기 · Space 다시 재생</span>
+  <button id="next">다음 ▶</button>
+</footer>
+
+<!-- render-worker.js를 워커가 아닌 이 페이지에서 그대로 불러, 그 함수들을 단계마다 직접 부른다 -->
+<script>
+  window.importScripts = () => {}; // opentype.js는 바로 아래 script 태그로 먼저 불러온다
+  window.fonts = document.fonts;   // 워커의 self.fonts 자리
+</script>
+<script src="lib/opentype.min.js"></script>
+<script src="render-worker.js"></script>
+<script>
+window.onmessage = null; // 워커용 메시지 처리기는 이 페이지에서 쓰지 않는다
+
+(async () => {
+  const S = 2; // 배율 s (config.js의 RENDER_SCALE과 같은 값)
+  const PRE = '작성자 정보는 ', POST = ' 입니다.';
+  const NUM = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
+  const LABEL = { hangul: '한글', digit: '숫자', symbol: '기호', space: '공백', latin: '영문' };
+  const COLOR = { hangul: '#2563eb', digit: '#059669', symbol: '#d97706', space: '#9ca3af', latin: '#dc2626' };
+  const GRID = '#7c3aed', BASE = '#0284c7', MARGIN = 'rgba(234, 88, 12, 0.16)';
+  const REASON = {
+    invalid_text: '빈 문자열, 64자 초과, 줄바꿈 같은 제어 문자는 그리지 않습니다.',
+    unsupported_char: '폰트에 없는 글자가 있습니다. 다른 글꼴로 대신 그리지 않고 항목 전체를 실패로 처리합니다.',
+    self_check_failed: '칠할 글자가 없습니다. 공백만 넣었는지 확인해 주세요.',
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const view = $('view');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const el = (tag, cls, html) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    return e;
+  };
+  const setStatus = (cls, msg) => { $('status').className = cls; $('status').textContent = msg; };
+
+  if (location.protocol === 'file:') {
+    setStatus('failed', 'http로 열어야 합니다. 이 폴더에서 python -m http.server 8000 → http://localhost:8000/demo.html');
+    return;
+  }
+
+  // ---------- 코드 패널 ----------
+
+  const srcLines = (await (await fetch('render-worker.js')).text()).split(/\r?\n/);
+  const TOKEN = /('(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(const|let|function|async|await|return|for|of|if|else|throw|new|try|catch|continue|break|typeof)\b/g;
+  const missing = new Set(); // 코드가 바뀌어 찾지 못한 강조 위치
+
+  function colorize(line) {
+    const m = line.match(/(^|\s)(\/\/.*)$/);
+    const code = m ? line.slice(0, line.length - m[2].length) : line;
+    let html = '', last = 0;
+    for (const t of code.matchAll(TOKEN)) {
+      html += esc(code.slice(last, t.index)) + `<span class="${t[1] ? 'c-str' : 'c-kw'}">${esc(t[0])}</span>`;
+      last = t.index + t[0].length;
+    }
+    html += esc(code.slice(last));
+    return m ? `${html}<span class="c-com">${esc(m[2])}</span>` : html;
+  }
+
+  $('src').replaceChildren(...srcLines.map((l, i) => el('div', 'ln', `<span class="no">${i + 1}</span><span class="tx">${colorize(l) || ' '}</span>`)));
+
+  // 함수(또는 const 객체)의 줄 범위. 줄 번호를 박아 두지 않고 이름으로 찾는다
+  function rangeOf(name) {
+    let s = srcLines.findIndex((l) => new RegExp(`^(async )?function ${name}\\(`).test(l));
+    let end = '}';
+    if (s < 0) { s = srcLines.findIndex((l) => l.startsWith(`const ${name} = {`)); end = '};'; }
+    if (s < 0) return null;
+    let e = s;
+    while (e < srcLines.length - 1 && srcLines[e] !== end) e++;
+    return [s, e];
+  }
+
+  function lineOf(name, sub) {
+    const [a, b] = (name && rangeOf(name)) || [0, srcLines.length - 1];
+    for (let i = a; i <= b; i++) if (srcLines[i].includes(sub)) return i;
+    return -1;
+  }
+
+  // zones: 옅게 칠할 함수, marks: [함수, 줄에 들어 있는 글자]. 첫 mark로 스크롤한다
+  function highlight({ zones = [], marks = [] }) {
+    const rows = $('src').children;
+    for (const r of rows) r.classList.remove('zone', 'mark');
+    for (const z of zones) {
+      const r = rangeOf(z);
+      if (r) for (let i = r[0]; i <= r[1]; i++) rows[i].classList.add('zone');
+    }
+    const found = marks.map(([fn, sub]) => lineOf(fn, sub));
+    found.forEach((i, k) => {
+      if (i >= 0) rows[i].classList.add('mark');
+      else missing.add(`${marks[k][0]}: ${marks[k][1]}`);
+    });
+    if (missing.size) console.warn('코드에서 찾지 못한 강조 위치:', [...missing]);
+    const first = found.find((i) => i >= 0);
+    if (first !== undefined) {
+      const pre = $('src');
+      pre.scrollTo({ top: rows[first].offsetTop - pre.clientHeight * 0.3, behavior: 'smooth' });
+    }
+  }
+
+  // ---------- 준비 ----------
+
+  try {
+    await init(); // render-worker.js의 준비 단계 그대로 (coverage.json, 폰트 등록, 윤곽선 해석, 자체 점검)
+  } catch (err) {
+    setStatus('failed', `준비 실패: ${err.message}`);
+    return;
+  }
+  setStatus('ready', '준비됨 · 폰트 3종 등록, 자체 점검 통과');
+
+  // 본문 글꼴의 기준선 위·아래 높이 (확장은 작성창 안에서 잰다. 여기서는 이 페이지의 문장 글꼴로 잰다)
+  const style = (() => {
+    const c = document.createElement('canvas').getContext('2d');
+    c.font = `16px ${getComputedStyle(document.body).fontFamily}`;
+    const t = c.measureText('가Hg');
+    return {
+      fontSize: 16, color: 'rgb(34, 34, 34)',
+      ascent: t.fontBoundingBoxAscent || 16 * 0.9, descent: t.fontBoundingBoxDescent || 16 * 0.25,
+      lineHeight: 28, maxWidth: 600, // 티스토리 본문 16px, 줄 높이 28px
+    };
+  })();
+
+  // 확장과 같은 방식(Web Worker)으로 render-worker.js를 돌린다. 메시지는 INIT → READY, RENDER → RENDERED
+  const worker = new Worker('render-worker.js');
+  const waiters = new Map(); // reqId → 응답을 받을 함수 (READY는 0번)
+  let reqSeq = 0;
+  worker.onmessage = ({ data: m }) => {
+    const id = m.type === 'READY' ? 0 : m.reqId;
+    if (waiters.has(id)) { waiters.get(id)(m); waiters.delete(id); }
+  };
+  const workerReady = new Promise((resolve) => waiters.set(0, resolve));
+  worker.onerror = (e) => {
+    for (const fn of waiters.values()) fn({ ok: false, reason: `worker_error: ${e.message || 'load'}` });
+    waiters.clear();
+  };
+  worker.postMessage({ type: 'INIT' });
+
+  async function workerRender(text) {
+    const ready = await workerReady;
+    if (!ready.ok) return ready;
+    return new Promise((resolve) => {
+      const reqId = ++reqSeq;
+      waiters.set(reqId, resolve);
+      worker.postMessage({ type: 'RENDER', reqId, text, style, scale: S });
+    });
+  }
+
+  // 같은 입력을 워커로 한 번 더 그린다. 한글은 그릴 때마다 각도가 달라 파일이 달라지고, 높이와 기준선은 같아야 한다
+  async function compareWithWorker(text, r) {
+    const w = await workerRender(text);
+    if (!w.ok) return { msg: `워커 실패: ${w.reason || w.error}` };
+    const a = new Uint8Array(await r.png.arrayBuffer()), b = new Uint8Array(await w.png.arrayBuffer());
+    const url = URL.createObjectURL(w.png);
+    if (a.length === b.length && a.every((v, i) => v === b[i])) {
+      return { w, url, ok: true, msg: 'PNG 파일이 바이트 단위로 같습니다. 한글이 없으면 회전·기울임이 모두 0이라 늘 같은 그림입니다' };
+    }
+    if (w.displayHeight !== r.displayHeight || w.baselineDepth !== r.baselineDepth) {
+      return { w, url, ok: false, msg: `높이나 기준선이 다릅니다 (${r.displayHeight}/${r.baselineDepth}px, 워커 ${w.displayHeight}/${w.baselineDepth}px)` };
+    }
+    return { w, url, ok: true, msg: '높이와 기준선은 같고, 한글 각도가 달라 PNG 파일은 다릅니다. 같은 정보라도 그릴 때마다 다른 파일이 됩니다' };
+  }
+
+  // render()가 makeRand()로 뽑은 난수를 적어 둔다. 단계 화면은 이 난수로 같은 계획을 다시 세워 render()와 같은 그림을 보인다
+  const makeRandOrig = makeRand;
+  let draws = null;
+  makeRand = () => {
+    const rand = makeRandOrig();
+    return () => {
+      const v = rand();
+      if (draws) draws.push(v);
+      return v;
+    };
+  };
+  const replay = (vals) => { let i = 0; return () => vals[i++]; };
+
+  // 입력 하나로 모든 단계에 쓸 것을 만든다. prev: 직전 상태 (같은 입력이면 ③에서 각도를 비교한다)
+  async function prepare(text, prev) {
+    const chars = [...text];
+    if (chars.some((ch) => classify(ch) === 'latin')) return { text, error: 'latin' };
+    let r;
+    const t0 = performance.now();
+    const vals = (draws = []);
+    try {
+      r = await render({ text, style, scale: S }); // 확장 워커가 부르는 것과 같은 함수: 입력 검사부터 PNG까지
+    } catch (err) {
+      return { text, error: err.message };
+    } finally {
+      draws = null;
+    }
+    const ms = performance.now() - t0;
+    const plan = planGlyphs(chars, style, S, replay(vals));
+    const before = prev && prev.text === text && prev.plan ? glyphsOf(prev.plan) : null;
+    const check = compareWithWorker(text, r).catch((err) => ({ msg: `비교 실패: ${err.message || err}` }));
+    return { text, chars, plan, vals, before, r, ms, check, url: URL.createObjectURL(r.png) };
+  }
+
+  // 글자 순서대로 (계획에는 레이어별로 들어 있다)
+  const glyphsOf = (plan) => plan.layers.flatMap((l) => l.glyphs).sort((a, b) => a.cx - b.cx);
+  const fontName = (k) => k.file.replace(/^fonts\/|-Regular\.ttf$/g, '');
+
+  // 같은 계획에서 값만 바꾼 사본. t: 회전·기울임 비율, a: 물결 진폭 비율, only: 남길 레이어 번호
+  function variant(plan, { t = 1, a = 1, only = null } = {}) {
+    const layers = plan.layers
+      .filter((_, i) => only === null || i === only)
+      .map((l) => ({ ...l, A: l.A * a, glyphs: l.glyphs.map((g) => ({ ...g, rot: g.rot * t, sh: g.sh * t })) }));
+    return { ...plan, layers };
+  }
+
+  // ---------- 그림판 ----------
+
+  // 이미지 픽셀이 보이도록 확대해 그리는 캔버스. paint(그림, 덧그리기)의 좌표는 이미지 픽셀 단위다
+  function board(W, H, zoom) {
+    const dpr = window.devicePixelRatio || 1;
+    const c = el('canvas', 'board');
+    c.width = Math.round(W * zoom * dpr);
+    c.height = Math.round(H * zoom * dpr);
+    c.style.width = `${W * zoom}px`;
+    c.style.height = `${H * zoom}px`;
+    const x = c.getContext('2d');
+    const paint = (src, over) => {
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      x.clearRect(0, 0, c.width, c.height);
+      x.setTransform(zoom * dpr, 0, 0, zoom * dpr, 0, 0);
+      x.imageSmoothingEnabled = false;
+      if (src) x.drawImage(src, 0, 0);
+      if (zoom >= 5) { // 픽셀 경계
+        x.fillStyle = 'rgba(120, 120, 120, 0.16)';
+        for (let i = 1; i < W; i++) x.fillRect(i, 0, 1 / zoom, H);
+        for (let j = 1; j < H; j++) x.fillRect(0, j, W, 1 / zoom);
+      }
+      if (over) over(x, 1 / zoom);
+    };
+    return { c, paint };
+  }
+
+  // 화면에 맞는 확대 배율 (rows: 세로로 쌓을 그림 수, extra: 그림 말고 차지할 높이)
+  function fit(W, H, rows = 1, extra = 0) {
+    const w = view.clientWidth - 4;
+    const h = view.clientHeight > 100 ? (view.clientHeight - extra - rows * 30) / rows : Infinity;
+    return Math.max(1, Math.min(10, w / W, h / H));
+  }
+
+  function stroke(x, pts, color, w, dash = [], close = false) {
+    x.save();
+    x.strokeStyle = color;
+    x.lineWidth = w;
+    x.setLineDash(dash);
+    x.beginPath();
+    pts.forEach(([px, py], i) => (i ? x.lineTo(px, py) : x.moveTo(px, py)));
+    if (close) x.closePath();
+    x.stroke();
+    x.restore();
+  }
+
+  const baseline = (plan, alpha = 1) => (x, hw) => {
+    x.globalAlpha = alpha;
+    stroke(x, [[0, plan.base], [plan.W, plan.base]], BASE, 2 * hw, [6 * hw, 4 * hw]);
+    x.globalAlpha = 1;
+  };
+
+  // 글자 잉크 상자의 네 꼭짓점을 그리기와 같은 글자별 변환(glyphXf)으로 옮긴다
+  const meas = new OffscreenCanvas(1, 1).getContext('2d');
+  function inkQuad(g) {
+    meas.font = g.font;
+    const t = meas.measureText(g.ch);
+    const x0 = -g.adv / 2 - t.actualBoundingBoxLeft, x1 = -g.adv / 2 + t.actualBoundingBoxRight;
+    const y0 = -t.actualBoundingBoxAscent, y1 = t.actualBoundingBoxDescent;
+    const xf = glyphXf(g);
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([px, py]) => xf(px, py));
+  }
+
+  // 같은 pixelWave()에 모눈종이를 넣어 이동량을 보인다
+  function waveGrid(W, H, A, u) {
+    const g = new OffscreenCanvas(W, H);
+    const x = g.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = GRID;
+    for (let i = 0; i <= W; i += 6) x.fillRect(i, 0, 1, H);
+    for (let j = 0; j <= H; j += 6) x.fillRect(0, j, W, 1);
+    pixelWave(x, W, H, A, u, GRID);
+    return g;
+  }
+
+  const layerName = (l) => [...new Set(l.glyphs.map((g) => LABEL[classify(g.ch)]))].join('·');
+
+  function legend(items) {
+    return el('div', 'legend', items.map(([color, text]) => `<span><i class="sw" style="background:${color}"></i>${text}</span>`).join(''));
+  }
+
+  function kv(items) {
+    return el('dl', 'kv', items.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(''));
+  }
+
+  function sentence(node) {
+    const p = el('div', 'sentence');
+    p.append(PRE, node, POST);
+    return p;
+  }
+
+  // 문장을 한 줄로 두고 화면 폭에 맞춰 최대 2배까지 키운다 (화면에 붙인 뒤 부른다)
+  function fitSentence(s) {
+    s.style.zoom = 1;
+    s.style.zoom = Math.max(1, Math.min(2, (view.clientWidth - 8) / s.getBoundingClientRect().width));
+  }
+
+  // ---------- 애니메이션 ----------
+
+  let anim = null;
+  const cancelAnim = () => { if (anim) anim(); anim = null; };
+  function animate(ms, onFrame) {
+    cancelAnim();
+    const t0 = performance.now();
+    let id;
+    const tick = (now) => {
+      const p = Math.min(1, (now - t0) / ms);
+      onFrame(p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+      if (p < 1) id = requestAnimationFrame(tick);
+      else anim = null;
+    };
+    id = requestAnimationFrame(tick);
+    anim = () => cancelAnimationFrame(id);
+  }
+
+  // 다시 재생 버튼과 0~100% 슬라이더
+  function slider(label, onInput) {
+    const wrap = el('div', 'controls');
+    const play = el('button', null, '▶ 다시 재생');
+    const range = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 100, value: 0 });
+    const out = el('span', 'muted');
+    wrap.append(play, el('span', null, label), range, out);
+    const set = (p) => {
+      range.value = Math.round(p * 100);
+      out.textContent = `${Math.round(p * 100)}%`;
+      onInput(p);
+    };
+    range.oninput = () => { cancelAnim(); set(range.value / 100); };
+    const replay = () => animate(1600, set);
+    play.onclick = replay;
+    return { wrap, set, replay };
+  }
+
+  // ---------- 단계별 화면 ----------
+
+  let cur = {}; // 지금 단계의 다시 재생 함수
+
+  function viewInput(st) {
+    const s = sentence(document.createTextNode(st.text));
+    const txt = s.textContent;
+    const code = el('code');
+    code.append(txt.slice(0, PRE.length), el('mark'), txt.slice(PRE.length + st.text.length));
+    code.querySelector('mark').textContent = st.text;
+    const crawl = el('div', 'crawl', '크롤러가 긁어 가는 글자 (페이지의 textContent)');
+    crawl.append(code);
+    view.append(s, crawl);
+    fitSentence(s);
+  }
+
+  function viewClassify(st) {
+    const chips = el('div', 'chips');
+    for (const ch of st.chars) {
+      const kind = classify(ch);
+      const c = el('div', 'chip', `<b>${ch === ' ' ? '␣' : esc(ch)}</b>${LABEL[kind]}`);
+      c.style.borderColor = COLOR[kind];
+      c.style.color = COLOR[kind];
+      chips.append(c);
+    }
+    const fonts = kv([
+      ['한글', `${fontName(CLASSES.hangul)} 폰트`],
+      ['숫자·기호', `${fontName(CLASSES.digit)} 폰트`],
+      ['공백', `그리지 않고 글자 크기 × ${SPACE}만큼 띄움`],
+    ]);
+    const note = el('p', 'note', '모든 글자가 그 종류의 폰트에 들어 있는지 coverage.json으로 확인했습니다 <span class="ok">✓</span>');
+    view.append(chips, fonts, note);
+  }
+
+  function viewSeed(st) {
+    const box = el('div', 'box', `<div>씨앗: <b>crypto.getRandomValues()</b>가 그릴 때마다 새로 주는 32비트 수</div>
+      <div>→ 난수 생성기(mulberry32)가 글자마다 0~1 사이 난수를 두 개(회전, 기울임) 뽑고, (난수 × 2 − 1) × 범위로 바꿉니다</div>`);
+    const again = el('button', null, '↻ 같은 입력 다시 그리기');
+    again.onclick = () => redraw(st.text);
+    const controls = el('div', 'controls');
+    controls.append(again, el('span', 'muted', st.before ? '아래 회색 글씨가 직전에 그린 값입니다' : '누르면 새 씨앗으로 다시 그립니다'));
+    const fmt = (v, d) => (v ? `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}` : '<span class="z">0</span>');
+    const deg = (g) => (g.rot * 180) / Math.PI;
+    const chips = el('div', 'chips');
+    glyphsOf(st.plan).forEach((g, i) => {
+      const kind = classify(g.ch);
+      const was = st.before && st.before[i];
+      const c = el('div', 'chip', `<b>${esc(g.ch)}</b><span class="z">난수 ${st.vals[2 * i].toFixed(2)} · ${st.vals[2 * i + 1].toFixed(2)}</span><br>`
+        + `회전 ${fmt(deg(g), 1)}${g.rot ? '°' : ''}<br>기울임 ${fmt(g.sh, 2)}`
+        + (was ? `<br><span class="z">이전 ${fmt(deg(was), 1)}${was.rot ? '°' : ''} · ${fmt(was.sh, 2)}</span>` : ''));
+      c.style.borderColor = COLOR[kind];
+      chips.append(c);
+    });
+    const note = el('p', 'note', `한글만 회전 ±${CLASSES.hangul.rot}°, 기울임 ±${CLASSES.hangul.shear} 범위입니다. 숫자·기호도 난수는 뽑지만 범위가 0이라 결과는 늘 0입니다. 그래서 다시 그리면 한글 각도만 바뀌고, 물결은 난수를 쓰지 않습니다.`);
+    view.append(box, controls, chips, note);
+  }
+
+  function viewLayout(st) {
+    const { plan } = st, { W, H, base } = plan, glyphs = glyphsOf(plan);
+    const b = board(W, H, fit(W, H, 1, 150));
+    b.paint(null, (x, hw) => {
+      for (const g of glyphs) { // 물결 여백: 위아래로 1.1·A + 1px
+        const xs = inkQuad(g).map((p) => p[0]);
+        const x0 = Math.min(...xs), x1 = Math.max(...xs), m = 1 + 1.1 * g.A;
+        x.fillStyle = MARGIN;
+        x.fillRect(x0, 0, x1 - x0, m);
+        x.fillRect(x0, H - m, x1 - x0, m);
+      }
+      baseline(plan)(x, hw);
+      for (const g of glyphs) {
+        stroke(x, inkQuad(g), COLOR[classify(g.ch)], 1.5 * hw, [4 * hw, 3 * hw], true);
+        x.fillStyle = COLOR[classify(g.ch)];
+        x.beginPath();
+        x.arc(g.cx, g.by, 3 * hw, 0, Math.PI * 2);
+        x.fill();
+      }
+    });
+    view.append(b.c, legend([[BASE, '기준선 (본문 글자와 같은 높이)'], [MARGIN, '물결 여백 (밀려난 잉크가 잘리지 않게)'], ['#2563eb', '한글 자리'], ['#059669', '숫자 자리'], ['#d97706', '기호 자리']]),
+      kv([
+        ['그림 높이 H', `${H}px (화면 ${H / S}px, 본문 줄 높이 ${style.lineHeight}px 안에 들어감)`],
+        ['기준선', `위에서 ${base}px`],
+        ['그림 너비 W', `${W}px (화면 ${W / S}px)`],
+        ['글자 크기', `${plan.px}px (본문 ${style.fontSize}px × 배율 ${S})`],
+      ]));
+  }
+
+  function viewFont(st) {
+    const { plan } = st;
+    const b = board(plan.W, plan.H, fit(plan.W, plan.H, 1, 60));
+    b.paint(drawPng(variant(plan, { t: 0, a: 0 })).canvas, baseline(plan, 0.5));
+    view.append(b.c, legend([[COLOR.hangul, `한글: ${fontName(CLASSES.hangul)}`], [COLOR.digit, `숫자·기호: ${fontName(CLASSES.digit)}`]]));
+  }
+
+  function viewRotate(st) {
+    const { plan } = st;
+    const b = board(plan.W, plan.H, fit(plan.W, plan.H, 1, 110));
+    const s = slider('회전·기울임', (t) => b.paint(drawPng(variant(plan, { t, a: 0 })).canvas, baseline(plan, 0.5)));
+    view.append(s.wrap, b.c, el('p', 'note', '한글만 기울어집니다. 숫자·기호는 회전 0, 기울임 0입니다.'));
+    s.set(0);
+    s.replay();
+    cur.replay = s.replay;
+  }
+
+  function viewWave(st) {
+    const { plan } = st, n = plan.layers.length;
+    const zoom = fit(plan.W, plan.H, n, 90);
+    const grid = Object.assign(document.createElement('input'), { type: 'checkbox', checked: true });
+    const rows = plan.layers.map((l) => {
+      const row = el('div', 'row', `<div class="row-label">${layerName(l)} 레이어 · 왜곡 강도 ${l.glyphs[0].k.strength} · A = ${l.A.toFixed(2)}px</div>`);
+      const b = board(plan.W, plan.H, zoom);
+      row.append(b.c);
+      return { row, b, l };
+    });
+    let last = 0;
+    const draw = (a) => {
+      last = a;
+      rows.forEach(({ b, l }, i) => {
+        const img = drawPng(variant(plan, { a, only: i })).canvas;
+        const g = grid.checked ? waveGrid(plan.W, plan.H, l.A * a, plan.u) : null;
+        b.paint(img, (x) => { if (g) { x.globalAlpha = 0.45; x.drawImage(g, 0, 0); x.globalAlpha = 1; } });
+      });
+    };
+    const s = slider('물결 진폭', draw);
+    const lab = el('label', null, ' 모눈종이 겹쳐 보기');
+    lab.prepend(grid);
+    grid.onchange = () => draw(last);
+    s.wrap.append(lab);
+    view.append(s.wrap, ...rows.map((r) => r.row));
+    s.set(0);
+    s.replay();
+    cur.replay = s.replay;
+  }
+
+  function viewCompose(st) {
+    const { plan } = st, n = plan.layers.length;
+    const zoom = fit(plan.W, plan.H, n + 1, 40);
+    plan.layers.forEach((l, i) => {
+      const row = el('div', 'row', `<div class="row-label">${layerName(l)} 레이어 (왜곡 강도 ${l.glyphs[0].k.strength})</div>`);
+      const b = board(plan.W, plan.H, zoom);
+      b.paint(drawPng(variant(plan, { only: i })).canvas);
+      row.append(b.c);
+      view.append(row);
+    });
+    view.append(el('div', 'arrow', n > 1 ? '⬇ 한 장으로 합치기 (out.drawImage)' : '⬇ 레이어가 하나라 그대로 최종 그림'));
+    const b = board(plan.W, plan.H, zoom);
+    b.paint(drawPng(plan).canvas);
+    const row = el('div', 'row', '<div class="row-label">최종 그림</div>');
+    row.append(b.c);
+    view.append(row);
+  }
+
+  // word-replace.js처럼 본문 글자 크기와 기준선에 맞춘 그림
+  function inlineImage(url, r) {
+    const img = new Image();
+    img.src = url;
+    img.alt = '가려진 정보'; // 확장(word-replace.js)과 같은 alt
+    Object.assign(img.style, { display: 'inline', verticalAlign: `${-r.baselineDepth}px`, width: `${r.displayWidth}px`, height: `${r.displayHeight}px` });
+    return img;
+  }
+
+  function viewInsert(st) {
+    const { r, plan } = st;
+    const s = sentence(inlineImage(st.url, r));
+    const crawl = el('div', 'crawl', '크롤러가 긁어 가는 글자 (페이지의 textContent)');
+    crawl.append(Object.assign(el('code'), { textContent: s.textContent }));
+    const check = el('dd', null, '확인 중…');
+    const info = kv([
+      ['그림 크기', `${plan.W}×${plan.H}px → 화면 ${r.displayWidth}×${r.displayHeight}px`],
+      ['기준선 맞춤', `vertical-align: ${-r.baselineDepth}px`],
+      ['폰트', [...new Set(glyphsOf(plan).map((g) => fontName(g.k)))].join(', ')],
+      ['그린 시간', `${st.ms.toFixed(0)}ms (이 브라우저, GPU 없이)`],
+      ['확장 워커로 한 번 더', ''],
+    ]);
+    info.lastElementChild.replaceWith(check);
+    const again = el('div', 'row');
+    view.append(s, crawl, el('p', 'note', '그림의 alt에는 "가려진 정보"만 들어갑니다.'), info, again);
+    fitSentence(s);
+    st.check.then((c) => {
+      if (!check.isConnected) return; // 그사이 다른 단계로 넘어감
+      check.className = c.ok ? 'ok' : 'bad';
+      check.textContent = `${c.ok ? '✓ ' : ''}${c.msg} (확장과 같은 방식으로 render-worker.js를 Web Worker에서 돌린 결과)`;
+      if (!c.w) return;
+      const s2 = sentence(inlineImage(c.url, c.w));
+      again.append(el('div', 'row-label', '확장 워커가 같은 입력을 그린 그림'), s2);
+      fitSentence(s2);
+    });
+  }
+
+  const STEPS = [
+    {
+      nav: '입력', title: '입력', fn: 'render()', view: viewInput,
+      desc: () => '본문에 개인정보가 글자로 있으면 사람이 보는 그대로 크롤러도 긁어 갑니다. 그리기 전에 빈 문자열, 64자 초과, 제어 문자를 거릅니다.',
+      code: { zones: ['render'], marks: [['render', "throw new Error('invalid_text')"]] },
+    },
+    {
+      nav: '분류', title: '글자 분류', fn: 'classify()', view: viewClassify,
+      desc: () => '글자를 한글, 숫자, 기호, 공백으로 나눕니다. 종류마다 폰트와 왜곡 설정이 다르고, 그 폰트에 없는 글자가 하나라도 있으면 다른 글꼴로 대신 그리지 않고 실패시킵니다.',
+      code: {
+        zones: ['classify'],
+        marks: [['classify', "return 'space'"], ['classify', "return 'hangul'"], ['classify', "return 'digit'"], ['classify', "return 'symbol'"], ['render', 'coverage[CLASSES[cls].file].has']],
+      },
+    },
+    {
+      nav: '씨앗', title: '씨앗과 난수', fn: 'makeRand()', view: viewSeed,
+      desc: () => '그릴 때마다 새 씨앗으로 난수를 만들고, 글자마다 회전과 기울임 값을 뽑습니다. 같은 입력도 한글은 매번 다른 각도로 그려져, 같은 정보가 같은 파일로 묶이지 않습니다.',
+      code: {
+        zones: ['makeRand'],
+        marks: [['makeRand', 'crypto.getRandomValues'], ['render', 'makeRand()'], ['planGlyphs', 'rot: ((rand() * 2 - 1)'], ['planGlyphs', 'sh: (rand() * 2 - 1)']],
+      },
+    },
+    {
+      nav: '배치', title: '배치', fn: 'planGlyphs()', view: viewLayout,
+      desc: () => '그림 높이를 본문 줄에 맞추고, 기준선과 물결이 밀어낼 여백을 정한 뒤 글자를 가로로 놓습니다. 아직 아무것도 그리지 않았습니다.',
+      code: {
+        zones: ['planGlyphs'],
+        marks: [['planGlyphs', 'const H = Math.round(line * s)'], ['planGlyphs', 'const base = Math.round('], ['planGlyphs', 'const top = 1 + 1.1 * g.A'],
+          ['planGlyphs', 'g.f = Math.min(1,'], ['planGlyphs', 'g.by = Math.min('], ['planGlyphs', 'g.cx = pen +'], ['planGlyphs', 'const W = Math.ceil(']],
+      },
+    },
+    {
+      nav: '폰트', title: '손글씨 폰트로 그리기', fn: 'drawPng()', view: viewFont,
+      desc: () => `정한 자리에 손글씨 폰트로 글자를 그립니다(fillText). 한글은 ${fontName(CLASSES.hangul)}, 숫자·기호는 ${fontName(CLASSES.digit)}입니다. 아직 회전과 물결은 없습니다.`,
+      code: {
+        zones: ['drawPng'],
+        marks: [['drawPng', 'x.font = g.font'], ['drawPng', 'x.fillText(g.ch, -g.adv / 2, 0)'], ['drawPng', 'x.translate(g.cx, g.by)'],
+          ['planGlyphs', 'const font = `${px * k.size}px'], ['CLASSES', 'hangul: {'], ['CLASSES', 'digit: {'], ['CLASSES', 'symbol: {']],
+      },
+    },
+    {
+      nav: '회전', title: '회전·기울임', fn: 'drawPng()', view: viewRotate,
+      desc: () => `한글만 글자마다 회전(±${CLASSES.hangul.rot}°)과 기울임(±${CLASSES.hangul.shear})을 줍니다. 숫자·기호는 실험에서 효과가 없어 0으로 두었습니다. 캔버스에 이동 → 회전 → 기울임 → 크기 순서로 적용합니다.`,
+      code: {
+        zones: ['drawPng'],
+        marks: [['drawPng', 'x.rotate(g.rot)'], ['drawPng', 'x.transform(1, 0, g.sh, 1, 0, 0)'], ['drawPng', 'x.scale(g.f, g.f)'], ['CLASSES', 'hangul: {']],
+      },
+    },
+    {
+      nav: '물결', title: '물결 왜곡 (후처리)', fn: 'pixelWave()', view: viewWave,
+      desc: (st) => `다 그린 픽셀을 사인파만큼 옮깁니다. 각 픽셀은 원본에서 가로 0.7·A·sin(y/4u), 세로 1.1·A·sin(x/5u)만큼 떨어진 자리의 값을 가져옵니다(u = ${st.plan.px}/17). 보라색 모눈은 같은 pixelWave()에 모눈종이를 넣은 것입니다.`,
+      code: {
+        zones: ['pixelWave'],
+        marks: [['pixelWave', 'dyOfX[i] = Math.sin'], ['pixelWave', 'dxOfY[i] = Math.sin'], ['pixelWave', 'let sx = x + dxOfY[y]'], ['pixelWave', 'd[k + 3] ='],
+          ['drawPng', 'pixelWave(x, W, H, layer.A, u, color)']],
+      },
+    },
+    {
+      nav: '합성', title: '레이어 합성', fn: 'drawPng()', view: viewCompose,
+      desc: (st) => `왜곡 세기가 같은 글자끼리 따로 그린 레이어를 한 장으로 합칩니다. 모든 레이어가 같은 식과 같은 좌표를 써서 물결이 끊기지 않고 이어집니다.${st.plan.layers.length > 1 ? '' : ' 이 입력은 레이어가 하나입니다.'}`,
+      code: {
+        zones: ['drawPng'],
+        marks: [['drawPng', 'const lc = new OffscreenCanvas(W, H)'], ['drawPng', 'out.drawImage(lc, 0, 0)'], ['planGlyphs', 'const key = `${g.k.wave}:${g.k.strength}`'], ['render', 'if (data[i]) { ink = true']],
+      },
+    },
+    {
+      nav: '넣기', title: '문장에 넣기', fn: 'render()', view: viewInsert,
+      desc: () => '투명 PNG로 만들어 본문 글자 크기와 기준선에 맞춰 넣습니다. 사람은 글자처럼 읽지만, 페이지의 글자를 긁어 가면 그 자리에는 아무 글자도 없습니다.',
+      code: { zones: ['render'], marks: [['render', 'png: await canvas.convertToBlob'], ['render', 'displayWidth: W / s'], ['render', 'baselineDepth: (H - base) / s']] },
+    },
+  ];
+
+  // ---------- 넘기기 ----------
+
+  let step = 0, st = null;
+
+  function showError() {
+    const latin = st.error === 'latin';
+    $('stepDesc').textContent = '이 입력은 그릴 수 없습니다.';
+    view.append(el('div', 'error', latin ? '영문은 그리는 단계 wave 방식이라 이 시연(후처리 방식)에서는 빼 주세요.' : `${esc(st.error)}: ${REASON[st.error] || ''}`));
+    if (latin) highlight({ zones: ['classify'], marks: [['classify', "return 'latin'"]] });
+    else if (REASON[st.error]) highlight({ zones: ['render'], marks: [['render', `throw new Error('${st.error}')`]] });
+  }
+
+  function show(n) {
+    cancelAnim();
+    cur = {};
+    step = Math.max(0, Math.min(STEPS.length - 1, n));
+    const s = STEPS[step];
+    $('stepNo').textContent = NUM[step];
+    $('stepTitle').textContent = s.title;
+    $('stepFn').textContent = s.fn;
+    [...$('dots').children].forEach((b, i) => b.classList.toggle('on', i === step));
+    history.replaceState(null, '', `#${step + 1}`);
+    view.replaceChildren();
+    if (!st) return;
+    if (st.error) { showError(); return; }
+    $('stepDesc').textContent = s.desc(st);
+    highlight(s.code);
+    s.view(st);
+    if (missing.size) setStatus('failed', `코드에서 찾지 못한 강조 위치: ${[...missing].join(', ')}`);
+  }
+
+  STEPS.forEach((s, i) => {
+    const b = el('button', null, `${NUM[i]} ${s.nav}`);
+    b.onclick = () => show(i);
+    $('dots').append(b);
+  });
+  $('prev').onclick = () => show(step - 1);
+  $('next').onclick = () => show(step + 1);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') show(step + 1);
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') show(step - 1);
+    else if (e.key === 'Home') show(0);
+    else if (e.key === ' ' && cur.replay) cur.replay();
+    else return;
+    e.preventDefault();
+  });
+
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => show(step), 200);
+  });
+
+  // 새로 그려 지금 단계를 다시 보인다. 같은 입력이면 매번 새 씨앗이라 한글 각도가 바뀐다
+  async function redraw(text) {
+    const old = st;
+    st = await prepare(text, old);
+    if (old && old.url) {
+      URL.revokeObjectURL(old.url);
+      old.check.then((c) => c.url && URL.revokeObjectURL(c.url));
+    }
+    show(step);
+  }
+
+  $('form').onsubmit = async (e) => {
+    e.preventDefault();
+    $('text').blur(); // 바로 ← → 키로 넘길 수 있게
+    await redraw($('text').value);
+  };
+
+  st = await prepare($('text').value);
+  show((parseInt(location.hash.slice(1), 10) || 1) - 1);
+})();
+</script>
+</body>
+</html>
