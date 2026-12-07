@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>AI 개인정보 보호 도우미</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="app-head">
+    <div class="logo" aria-hidden="true">🛡</div>
+    <div>
+      <h1>AI 개인정보 보호 도우미</h1>
+      <p>글 속 개인정보를 찾아 읽을 수 있는 이미지로 바꿔 드려요</p>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button id="tab-scan-btn" class="tab on" role="tab">검사 결과</button>
+    <button id="tab-convert-btn" class="tab" role="tab">변환 결과</button>
+  </nav>
+  <div id="notice" class="note notice-line" hidden></div>
+
+  <!-- 검사 결과 탭 -->
+  <main id="tab-scan">
+    <section id="support" class="card bad-card" hidden></section>
+    <section id="partial-notice" class="card warn-card" hidden></section>
+
+    <section id="start-card" class="card">
+      <h2 id="start-title">작성된 글을 검사해보세요</h2>
+      <p id="start-desc" class="muted">글쓰기 화면에서 분석 버튼을 누르면 본문에서 개인정보를 찾습니다.</p>
+      <button id="analyze" class="primary wide" disabled>분석</button>
+    </section>
+
+    <section id="banner" class="banner" hidden></section>
+    <section id="warnings" class="note"></section>
+
+    <section id="page-info" class="card">
+      <h3>현재 페이지 정보</h3>
+      <dl id="page-info-body" class="kv"></dl>
+    </section>
+    <section id="howto" class="card">
+      <h3>이용 방법</h3>
+      <ol class="steps">
+        <li><b>분석</b> 글을 쓰고 분석 버튼을 누릅니다.</li>
+        <li><b>선택</b> 탐지된 항목 중 이미지로 바꿀 것을 고릅니다.</li>
+        <li><b>넣기</b> 변환된 이미지를 본문의 그 자리에 바로 넣습니다. 복사와 붙여넣기는 필요 없습니다.</li>
+      </ol>
+    </section>
+
+    <section id="results" class="card" hidden>
+      <div class="list-head">
+        <h3 id="results-title">탐지 결과</h3>
+        <span>
+          <button id="select-all" class="link" disabled>전체 선택</button>
+          <button id="select-none" class="link" disabled>전체 해제</button>
+        </span>
+      </div>
+      <div id="list"></div>
+    </section>
+
+    <section id="manual" class="card" hidden>
+      <h3>놓친 정보 직접 추가</h3>
+      <p class="muted">본문에서 가릴 글자를 드래그한 뒤 누르세요. 같은 글자가 더 있으면 함께 추가합니다.</p>
+      <button id="add-selection" class="wide">고른 글자 추가</button>
+      <div id="manual-note" class="note" hidden></div>
+    </section>
+
+    <section id="checklist-card" class="card">
+      <h3>검사 체크리스트</h3>
+      <ul id="checklist" class="checklist"></ul>
+    </section>
+
+    <div class="spacer"></div>
+    <div id="convert-bar" class="bar" hidden>
+      <button id="convert" class="primary wide" disabled>선택 항목 변환하기</button>
+    </div>
+  </main>
+
+  <!-- 변환 결과 탭 -->
+  <main id="tab-convert" hidden>
+    <button id="back" class="link back">← 목록으로 돌아가기</button>
+    <section id="convert-banner" class="banner" hidden></section>
+    <div id="convert-list"></div>
+    <section id="convert-empty" class="card muted" hidden>변환한 항목이 없습니다. 검사 결과에서 항목을 선택하고 변환해 주세요.</section>
+    <p id="convert-guide" class="note" hidden>'본문에 넣기'를 누르면 그 단어가 이미지로 바뀝니다. 저장하기 전에 본문을 한 번 확인해 주세요.</p>
+    <div class="bar-inline"><button id="insert-all" class="primary wide" hidden>선택한 항목 모두 본문에 넣기</button></div>
+    <div class="bar-inline"><button id="rescan" class="wide">다시 검사하기</button></div>
+  </main>
+
+  <footer>
+    <div id="render-status" class="note faint"></div>
+    <div id="guard" class="note faint"></div>
+  </footer>
+  <script type="module" src="ui.js"></script>
+</body>
+</html>

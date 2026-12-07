@@ -1,0 +1,11 @@
+{
+  "name": "pii-guard-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node sw.test.mjs && node content.test.mjs && node save.test.mjs && node worker.test.mjs && node insert.test.mjs && node panel.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^30.1.3"
+  }
+}

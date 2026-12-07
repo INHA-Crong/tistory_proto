@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "개인정보 보호 글쓰기 도우미",
+  "version": "0.7.0",
+  "description": "블로그 글의 개인정보를 게시 전에 찾아 난독화 이미지로 바꿔 줍니다.",
+  "minimum_chrome_version": "114",
+  "permissions": [
+    "sidePanel",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "개인정보 보호"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.tistory.com/manage/*",
+        "http://localhost/demo*",
+        "http://127.0.0.1/demo*"
+      ],
+      "js": [
+        "content/dom-tools.js",
+        "content/word-replace.js",
+        "content/adapters/base.js",
+        "content/adapters/tistory.js",
+        "content/adapters/demo.js",
+        "content/core.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://*.tistory.com/manage/*"
+      ],
+      "js": [
+        "save-guard/tinymce-guard.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ]
+}
